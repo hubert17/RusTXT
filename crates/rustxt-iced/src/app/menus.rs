@@ -299,7 +299,11 @@ pub(super) fn editor_binding(
 pub(super) fn shortcut(key: Key<&str>, modifiers: keyboard::Modifiers) -> Option<Message> {
     if modifiers.command() {
         if let Key::Character(character) = key {
-            return match character.to_lowercase().as_str() {
+            let lower = character.to_lowercase();
+            if modifiers.alt() {
+                return (lower == "s").then_some(Message::SaveAll);
+            }
+            return match lower.as_str() {
                 "n" => Some(Message::New),
                 "t" => Some(if modifiers.shift() {
                     Message::ReopenLast
@@ -307,11 +311,7 @@ pub(super) fn shortcut(key: Key<&str>, modifiers: keyboard::Modifiers) -> Option
                     Message::New
                 }),
                 "o" => Some(Message::Open),
-                "s" => Some(if modifiers.alt() {
-                    Message::SaveAll
-                } else {
-                    Message::Save(modifiers.shift())
-                }),
+                "s" => Some(Message::Save(modifiers.shift())),
                 "w" => Some(if modifiers.shift() {
                     Message::Quit
                 } else {
@@ -402,5 +402,17 @@ mod tests {
             keyboard::Modifiers::ALT | keyboard::Modifiers::CTRL
         )
         .is_none());
+        assert!(shortcut(
+            Key::Character("f"),
+            keyboard::Modifiers::ALT | keyboard::Modifiers::COMMAND
+        )
+        .is_none());
+        assert!(matches!(
+            shortcut(
+                Key::Character("s"),
+                keyboard::Modifiers::ALT | keyboard::Modifiers::COMMAND
+            ),
+            Some(Message::SaveAll)
+        ));
     }
 }

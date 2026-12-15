@@ -17,7 +17,7 @@ Get the packages from [the latest release](https://github.com/hubert17/RusTXT/re
 | Ubuntu / Linux x86_64 | Extract the Linux `.tar.gz` and run `./install.sh`; requires glibc 2.35+ (Ubuntu 22.04+). |
 | Windows x64 | Extract `x86_64-windows.zip` and run `rustxt.exe`. No installer or Visual C++ redistributable required. |
 | Windows ARM64 | Extract `arm64-windows.zip` and run `rustxt.exe`. No installer or Visual C++ redistributable required. |
-| macOS Apple Silicon | Extract `arm64-macos.zip` and move RusTXT.app to Applications. |
+| macOS Apple Silicon | Open `arm64-macos.dmg` and drag `RusTXT.app` to Applications. |
 
 Verify downloads with the release's `SHA256SUMS`. macOS bundles are ad-hoc signed,
 not Apple-notarized; macOS may require **System Settings → Privacy & Security →
