@@ -24,6 +24,11 @@ pub(super) fn sidebar_max_chars(sidebar_width: f32) -> usize {
     ((sidebar_width - 89.0).max(40.0) / 7.3).floor() as usize
 }
 
+pub(super) fn has_more_below(metrics: text_editor::ScrollMetrics) -> bool {
+    metrics.total_lines > metrics.visible_lines + 0.5
+        && metrics.scroll_lines + metrics.visible_lines < metrics.total_lines - 0.25
+}
+
 impl App {
     pub(super) fn update_dialogs(&mut self, message: Message) -> Task<Message> {
         match message {
@@ -109,13 +114,14 @@ impl App {
             .height(31)
             .style(move |theme| colors.get(theme).bar());
         let doc = self.doc();
+        let metrics = doc.scroll_metrics();
         let editor = text_editor(&doc.content)
             .id(EDITOR)
             .height(Fill)
             .padding(iced::Padding {
                 top: 8.0,
                 right: 12.0,
-                bottom: 24.0,
+                bottom: 6.0,
                 left: 12.0,
             })
             .font(self.editor_font)
@@ -142,18 +148,36 @@ impl App {
                     .or_else(|| super::menus::editor_binding(press.key.as_ref(), press.modifiers))
                     .or_else(|| text_editor::Binding::from_key_press(press))
             });
-        let editor: Element<'_, Message> = if self.find_open {
-            widget::stack![
-                editor,
-                container(widget::opaque(self.find_bar()))
-                    .align_right(Fill)
-                    .padding([8, 18])
-            ]
-            .into()
+        let editor: Element<'_, Message> = if has_more_below(metrics) || self.find_open {
+            let mut layers = widget::stack![editor];
+            if has_more_below(metrics) {
+                let fade = container(space::horizontal().width(Fill).height(16))
+                    .width(Fill)
+                    .style(move |theme| {
+                        let bg = colors.get(theme).background;
+                        let gradient =
+                            iced::gradient::Linear::new(iced::Radians(std::f32::consts::PI))
+                                .add_stop(0.0, bg.scale_alpha(0.0))
+                                .add_stop(0.55, bg.scale_alpha(0.45))
+                                .add_stop(1.0, bg);
+                        container::Style {
+                            background: Some(iced::Background::Gradient(gradient.into())),
+                            ..Default::default()
+                        }
+                    });
+                layers = layers.push(container(fade).align_bottom(Fill).width(Fill).height(Fill));
+            }
+            if self.find_open {
+                layers = layers.push(
+                    container(widget::opaque(self.find_bar()))
+                        .align_right(Fill)
+                        .padding([8, 18]),
+                );
+            }
+            layers.into()
         } else {
             editor.into()
         };
-        let metrics = doc.scroll_metrics();
         let v_scrollbar = scrollbar::EditorScrollbar::new(
             scrollbar::Axis::Vertical,
             metrics.scroll_lines,
@@ -837,4 +861,36 @@ fn modal<'a>(
         )
     ]
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bottom_fade_only_shows_when_more_content_lies_below() {
+        let short = text_editor::ScrollMetrics {
+            scroll_lines: 0.0,
+            total_lines: 10.0,
+            visible_lines: 30.0,
+            ..Default::default()
+        };
+        assert!(!has_more_below(short));
+
+        let top = text_editor::ScrollMetrics {
+            scroll_lines: 0.0,
+            total_lines: 100.0,
+            visible_lines: 30.0,
+            ..Default::default()
+        };
+        assert!(has_more_below(top));
+
+        let bottom = text_editor::ScrollMetrics {
+            scroll_lines: 70.0,
+            total_lines: 100.0,
+            visible_lines: 30.0,
+            ..Default::default()
+        };
+        assert!(!has_more_below(bottom));
+    }
 }
