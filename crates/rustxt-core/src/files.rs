@@ -167,11 +167,31 @@ pub fn refresh_from_disk(documents: &mut Vec<DocumentState>) -> Vec<String> {
     problems
 }
 
+/// Create a directory readable by its owner only. An existing directory
+/// keeps whatever mode it has.
+pub fn create_private_dir(dir: &Path) -> Result<(), String> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir).map_err(|e| e.to_string())
+}
+
 /// Write through a temporary file in the same directory, then rename it over
 /// the target. Follows symlinks so the linked file is updated rather than the
 /// link replaced, and preserves the existing file's permissions. A new file
 /// gets the usual mode for a freshly created file, 0666 less the umask.
 pub fn atomic_save(path: &Path, content: &[u8]) -> Result<(), String> {
+    atomic_save_inner(path, content, false)
+}
+
+/// Like [`atomic_save`], but creates the temporary file owner-only (`0600` on
+/// Unix) and keeps it owner-only even when overwriting an existing file.
+pub fn atomic_save_private(path: &Path, content: &[u8]) -> Result<(), String> {
+    atomic_save_inner(path, content, true)
+}
+
+fn atomic_save_inner(path: &Path, content: &[u8], private: bool) -> Result<(), String> {
     let target = resolve_symlink(path);
     let parent = target
         .parent()
@@ -196,20 +216,25 @@ pub fn atomic_save(path: &Path, content: &[u8]) -> Result<(), String> {
     let mut builder = tempfile::Builder::new();
     #[cfg(unix)]
     {
-        // Temporary files default to 0600, which is right for secrets but
-        // would leave every document the user creates private to them.
-        // Asking for 0666 lets the umask decide, as any other editor does.
+        // Regular documents ask for 0666 so the umask decides, as any other
+        // editor does; private files stay 0600 from creation.
         use std::os::unix::fs::PermissionsExt;
-        builder.permissions(fs::Permissions::from_mode(0o666));
+        builder.permissions(fs::Permissions::from_mode(if private {
+            0o600
+        } else {
+            0o666
+        }));
     }
     let mut temporary = builder.tempfile_in(parent).map_err(|e| e.to_string())?;
     temporary.write_all(content).map_err(|e| e.to_string())?;
     temporary.as_file().sync_all().map_err(|e| e.to_string())?;
-    if let Some(permissions) = existing_permissions {
-        temporary
-            .as_file()
-            .set_permissions(permissions)
-            .map_err(|e| e.to_string())?;
+    if !private {
+        if let Some(permissions) = existing_permissions {
+            temporary
+                .as_file()
+                .set_permissions(permissions)
+                .map_err(|e| e.to_string())?;
+        }
     }
     temporary
         .persist(&target)
@@ -310,6 +335,19 @@ mod tests {
             .unwrap()
             .file_type()
             .is_symlink());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_save_private_creates_owner_only_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("secret.html");
+        atomic_save_private(&path, b"hello").unwrap();
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
     }
 
     #[test]

@@ -273,10 +273,13 @@ impl Document {
     /// viewport, and record the change. `cursor` overrides the caret, which
     /// otherwise lands after the inserted text.
     fn apply_bulk(&mut self, range: Range<usize>, insert: &str, cursor: Option<Cursor>) {
-        let before = self.content.cursor();
-        let scroll = self.scroll();
         let mut next = self.state.content.clone();
         next.replace_range(range.clone(), insert);
+        if next == self.state.content {
+            return;
+        }
+        let before = self.content.cursor();
+        let scroll = self.scroll();
         self.content = Content::with_text(&next);
         let cursor = cursor.unwrap_or(Cursor {
             position: byte_position(&next, range.start + insert.len()),
@@ -644,6 +647,17 @@ mod tests {
             byte_offset(&doc.state.content, doc.content.cursor().position),
             pasted.len()
         );
+    }
+
+    #[test]
+    fn bulk_noop_paste_does_not_dirty_or_record_undo() {
+        let text: String = (0..600).map(|i| format!("line {i}\n")).collect();
+        let mut doc = doc(&text);
+        doc.select(0..text.len());
+        doc.action(Action::Edit(Edit::Paste(Arc::new(text.clone()))));
+        assert!(!doc.state.dirty);
+        assert!(!doc.can_undo());
+        assert!(!doc.content_dirty);
     }
 
     #[test]

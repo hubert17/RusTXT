@@ -96,25 +96,27 @@ impl App {
                 ))
             }
             Message::Settings => {
-                self.menu = None;
+                self.close_menus();
                 self.font_draft = self.config.editor.font.clone();
                 self.custom_themes = config::list_custom_themes(&self.paths);
                 self.settings_open = true;
             }
             Message::Wrap(value) => {
-                self.menu = None;
-                self.submenu = None;
+                self.close_menus();
                 self.config.editor.word_wrap = value;
                 return self.save_settings();
             }
             Message::Status(value) => {
-                self.menu = None;
-                self.submenu = None;
+                self.close_menus();
                 self.config.window.status_bar = value;
                 return self.save_settings();
             }
             Message::Theme(value) => {
                 self.config.appearance.theme = value;
+                return self.save_settings();
+            }
+            Message::ToggleTheme => {
+                self.config.appearance.theme = if self.is_dark() { "light" } else { "dark" }.into();
                 return self.save_settings();
             }
             Message::Font(value) => self.font_draft = value,
@@ -162,8 +164,7 @@ impl App {
                 return self.save_settings();
             }
             Message::Zoom(value) => {
-                self.menu = None;
-                self.submenu = None;
+                self.close_menus();
                 self.config.appearance.zoom = value.clamp(10, 500);
                 // Wheel notches arrive in bursts: apply now, write once they settle.
                 self.apply_appearance();
@@ -191,6 +192,20 @@ impl App {
                     return window::oldest().and_then(window::toggle_decorations);
                 }
             }
+            Message::TabPosition(value) => {
+                self.config.window.tab_position = match value.as_str() {
+                    "left" => config::TabPosition::Left,
+                    _ => config::TabPosition::Top,
+                };
+                return self.save_settings();
+            }
+            Message::MenuBar(value) => {
+                self.config.window.menu_bar = value;
+                if !value {
+                    self.close_menus();
+                }
+                return self.save_settings();
+            }
             _ => unreachable!("not a settings message"),
         }
         Task::none()
@@ -203,6 +218,10 @@ impl App {
             desktop::TitlebarMode::Auto => "auto",
             desktop::TitlebarMode::Show => "show",
             desktop::TitlebarMode::Hide => "hide",
+        };
+        let tab_position = match self.config.window.tab_position {
+            config::TabPosition::Top => "top",
+            config::TabPosition::Left => "left",
         };
         let mut themes: Vec<String> = ["auto", "system", "light", "dark", "omarchy"]
             .into_iter()
@@ -219,6 +238,8 @@ impl App {
                 "omarchy" => "Omarchy",
                 "show" => "Always show",
                 "hide" => "Always hide",
+                "top" => "Top",
+                "left" => "Left",
                 _ => value,
             }
             .to_owned(),
@@ -251,6 +272,11 @@ impl App {
                 _ => format!("Custom: {value}"),
             };
             result
+        };
+        let toggle_style = |theme: &Theme, status| {
+            let mut style = toggler::default(theme, status);
+            style.foreground = iced::Color::WHITE.into();
+            style
         };
         let appearance = settings_group(
             colors,
@@ -295,6 +321,33 @@ impl App {
                     .padding(4)
                     .style(pick_style)
                     .into()
+                ),
+                separator(),
+                setting(
+                    colors,
+                    "Tab position",
+                    "Top (oldest to newest) or left sidebar (newest at top)".into(),
+                    pick_list(
+                        [choice("top"), choice("left")],
+                        Some(choice(tab_position)),
+                        |choice: Choice| Message::TabPosition(choice.value)
+                    )
+                    .text_size(UI)
+                    .padding(4)
+                    .style(pick_style)
+                    .into()
+                ),
+                separator(),
+                setting(
+                    colors,
+                    "Menu bar",
+                    "Show File, Edit, View and Settings bar; when hidden, use the menu button"
+                        .into(),
+                    toggler(self.config.window.menu_bar)
+                        .size(24)
+                        .style(toggle_style)
+                        .on_toggle(Message::MenuBar)
+                        .into()
                 )
             ]
             .into(),
@@ -346,18 +399,18 @@ impl App {
         ]
         .spacing(12)
         .align_y(iced::Center);
-        let toggle_style = |theme: &Theme, status| {
-            let mut style = toggler::default(theme, status);
-            style.foreground = iced::Color::WHITE.into();
-            style
-        };
         let text_settings = settings_group(
                 colors,
                 column![
                     setting(
                         colors,
                         "Zoom",
-                        "Percent. Also Ctrl + mouse wheel, Ctrl + plus and Ctrl + minus".into(),
+                        if cfg!(target_os = "macos") {
+                            "Percent. Also Cmd + mouse wheel, Cmd + plus and Cmd + minus"
+                        } else {
+                            "Percent. Also Ctrl + mouse wheel, Ctrl + plus and Ctrl + minus"
+                        }
+                        .into(),
                         zoom.into()
                     ),
                     separator(),

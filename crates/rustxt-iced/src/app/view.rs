@@ -3,7 +3,8 @@
 use super::{menus::shortcut, App, Menu, Message, CAPTION, EDITOR, UI};
 use crate::{
     document,
-    icons::{icon, Icon},
+    icons::{icon, icon_soft, Icon},
+    platform::bold_font,
 };
 use iced::{
     widget::{
@@ -12,10 +13,15 @@ use iced::{
     },
     Element, Fill, Task, Theme,
 };
-use rustxt_core::storage::LineEnding;
+use rustxt_core::{config::TabPosition, desktop, storage::LineEnding};
 use std::time::Duration;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+const HANDLE_WIDTH: f32 = 5.0;
+
+pub(super) fn sidebar_max_chars(sidebar_width: f32) -> usize {
+    ((sidebar_width - 89.0).max(40.0) / 7.3).floor() as usize
+}
 
 impl App {
     pub(super) fn update_dialogs(&mut self, message: Message) -> Task<Message> {
@@ -26,7 +32,8 @@ impl App {
                     self.font_draft = self.config.editor.font.clone();
                     return Task::none();
                 }
-                self.menu = None;
+                self.close_menus();
+                self.sidebar_dragging = false;
                 if self.settings_open && self.font_draft != self.config.editor.font {
                     self.config.editor.font = self.font_draft.clone();
                     let _ = self.save_settings();
@@ -41,11 +48,11 @@ impl App {
                 return operation::focus(EDITOR);
             }
             Message::About => {
-                self.menu = None;
+                self.close_menus();
                 self.about_open = true;
             }
             Message::GoTo => {
-                self.menu = None;
+                self.close_menus();
                 self.go_open = true;
                 self.go_line.clear();
                 return operation::focus("go-line");
@@ -100,96 +107,6 @@ impl App {
             .width(Fill)
             .height(31)
             .style(move |theme| colors.get(theme).bar());
-        let tabs = self
-            .docs
-            .iter()
-            .enumerate()
-            .fold(row![].spacing(4), |tabs, (index, doc)| {
-                let selected = index == self.active;
-                let dot = container(space::horizontal().width(14).height(14)).style(move |theme| {
-                    container::Style {
-                        background: doc.state.dirty.then(|| colors.get(theme).foreground.into()),
-                        border: iced::Border {
-                            radius: 7.0.into(),
-                            ..Default::default()
-                        },
-                        ..Default::default()
-                    }
-                });
-                let title: String = doc.state.title.chars().take(23).collect();
-                let title = if title.len() < doc.state.title.len() {
-                    format!("{title}…")
-                } else {
-                    title
-                };
-                let base = button(
-                    row![
-                        dot,
-                        text(title)
-                            .size(UI)
-                            .width(Fill)
-                            .align_x(iced::Center)
-                            .wrapping(text::Wrapping::None),
-                        space::horizontal().width(22)
-                    ]
-                    .height(Fill)
-                    .align_y(iced::Center)
-                    .spacing(8),
-                )
-                .padding([0, 10])
-                .width(216)
-                .height(34)
-                .on_press(Message::Select(index))
-                .style(move |theme, status| colors.get(theme).flat(status, selected));
-                let close = container(
-                    button(container(icon(Icon::Close)).center(Fill))
-                        .width(24)
-                        .height(24)
-                        .padding(0)
-                        .style(flat)
-                        .on_press(Message::Close(index)),
-                )
-                .align_right(Fill)
-                .center_y(Fill)
-                .padding([0, 6]);
-                let tab: Element<'_, Message> = if selected {
-                    widget::stack![base, close].into()
-                } else {
-                    widget::hover(base, close)
-                };
-                tabs.push(hint(
-                    widget::mouse_area(tab).on_middle_press(Message::Close(index)),
-                    &doc.state.title,
-                    colors,
-                ))
-            });
-        let tabs = container(
-            row![
-                scrollable(tabs)
-                    .direction(scrollable::Direction::Horizontal(
-                        scrollable::Scrollbar::new().width(2).scroller_width(2)
-                    ))
-                    .width(Fill)
-                    .height(34),
-                button(container(icon(Icon::Plus)).center(Fill))
-                    .width(36)
-                    .height(34)
-                    .padding(0)
-                    .style(flat)
-                    .on_press(Message::New)
-            ]
-            .align_y(iced::Center)
-            .spacing(8),
-        )
-        .padding(iced::Padding {
-            top: 7.0,
-            bottom: 6.0,
-            left: 6.0,
-            right: 6.0,
-        })
-        .height(47)
-        .width(Fill)
-        .style(move |theme| colors.get(theme).bar());
         let doc = self.doc();
         let editor = text_editor(&doc.content)
             .id(EDITOR)
@@ -242,13 +159,220 @@ impl App {
                     ..Default::default()
                 })
         };
-        let mut body = column![tabs, separator(), menus, editor];
+        let dark = self.is_dark();
+        let theme_icon = if dark { Icon::Sun } else { Icon::Moon };
+        let theme_hint = if dark {
+            "Switch to light theme"
+        } else {
+            "Switch to dark theme"
+        };
+        let sidebar_width =
+            super::clamped_sidebar_width(self.sidebar_width, self.window_size.width);
+        let header_btn = |svg, width: f32, height: f32, active: bool, msg: Message| {
+            header_button(colors, svg, width, height, active, msg)
+        };
+        let mut body = match self.config.window.tab_position {
+            TabPosition::Top => {
+                let tabs = (0..self.docs.len()).fold(row![].spacing(4), |tabs, index| {
+                    tabs.push(self.tab_item(
+                        index,
+                        14.0,
+                        14.0,
+                        23,
+                        iced::Center.into(),
+                        iced::Length::Fixed(216.0),
+                    ))
+                });
+                let mut bar_row = row![
+                    scrollable(tabs)
+                        .direction(scrollable::Direction::Horizontal(
+                            scrollable::Scrollbar::new().width(2).scroller_width(2)
+                        ))
+                        .width(Fill)
+                        .height(34),
+                    hint(
+                        header_btn(icon(Icon::Plus), 36.0, 34.0, false, Message::New),
+                        "New tab",
+                        colors,
+                    ),
+                    hint(
+                        header_btn(
+                            icon_soft(theme_icon, 15.0, 0.40, 0.82),
+                            30.0,
+                            34.0,
+                            false,
+                            Message::ToggleTheme
+                        ),
+                        theme_hint,
+                        colors,
+                    )
+                ]
+                .align_y(iced::Center)
+                .spacing(4);
+                if !self.config.window.menu_bar {
+                    bar_row = bar_row.push(hint(
+                        header_btn(
+                            icon_soft(
+                                Icon::DotsVertical,
+                                15.0,
+                                if self.root_menu { 0.82 } else { 0.40 },
+                                0.82,
+                            ),
+                            30.0,
+                            34.0,
+                            self.root_menu,
+                            Message::RootMenu,
+                        ),
+                        "Menu",
+                        colors,
+                    ));
+                }
+                let tabs = container(bar_row)
+                    .padding(iced::Padding {
+                        top: 7.0,
+                        bottom: 6.0,
+                        left: 6.0,
+                        right: 6.0,
+                    })
+                    .height(47)
+                    .width(Fill)
+                    .style(move |theme| colors.get(theme).bar());
+                if self.config.window.menu_bar {
+                    column![tabs, separator(), menus, editor]
+                } else {
+                    column![tabs, separator(), editor]
+                }
+            }
+            TabPosition::Left => {
+                let reserved_right = if self.config.window.menu_bar {
+                    28.0
+                } else {
+                    54.0
+                };
+                let new_tab_base = button(
+                    row![
+                        icon_soft(Icon::Plus, 14.0, 0.68, 0.88),
+                        text("New tab")
+                            .size(UI)
+                            .width(Fill)
+                            .align_x(iced::Left)
+                            .wrapping(text::Wrapping::None),
+                        space::horizontal().width(reserved_right)
+                    ]
+                    .height(Fill)
+                    .align_y(iced::Center)
+                    .spacing(8),
+                )
+                .width(Fill)
+                .height(34)
+                .padding([0, 10])
+                .style(flat)
+                .on_press(Message::New);
+                let mut controls = row![hint(
+                    header_btn(
+                        icon_soft(theme_icon, 15.0, 0.40, 0.82),
+                        24.0,
+                        24.0,
+                        false,
+                        Message::ToggleTheme
+                    ),
+                    theme_hint,
+                    colors,
+                )]
+                .spacing(2)
+                .align_y(iced::Center);
+                if !self.config.window.menu_bar {
+                    controls = controls.push(hint(
+                        header_btn(
+                            icon_soft(
+                                Icon::DotsVertical,
+                                15.0,
+                                if self.root_menu { 0.82 } else { 0.40 },
+                                0.82,
+                            ),
+                            24.0,
+                            24.0,
+                            self.root_menu,
+                            Message::RootMenu,
+                        ),
+                        "Menu",
+                        colors,
+                    ));
+                }
+                let right_controls = container(controls)
+                    .align_right(Fill)
+                    .center_y(Fill)
+                    .padding([0, 6]);
+                let new_tab = container(widget::stack![new_tab_base, right_controls])
+                    .padding([6, 6])
+                    .width(Fill);
+                let max_chars = sidebar_max_chars(sidebar_width);
+                let tab_list =
+                    (0..self.docs.len())
+                        .rev()
+                        .fold(column![].spacing(4), |tabs, index| {
+                            tabs.push(self.tab_item(index, 14.0, 8.0, max_chars, iced::Left, Fill))
+                        });
+                let list = scrollable(container(tab_list).padding([6, 6]))
+                    .direction(scrollable::Direction::Vertical(
+                        scrollable::Scrollbar::new().width(2).scroller_width(2),
+                    ))
+                    .width(Fill)
+                    .height(Fill);
+                let sidebar = container(column![new_tab, separator(), list])
+                    .width((sidebar_width - HANDLE_WIDTH).max(1.0))
+                    .height(Fill)
+                    .style(move |theme| colors.get(theme).bar());
+                let dragging = self.sidebar_dragging;
+                let line = container(space::vertical().width(1))
+                    .height(Fill)
+                    .style(move |theme| {
+                        let colors = colors.get(theme);
+                        container::Style {
+                            background: Some(
+                                if dragging {
+                                    colors.foreground.scale_alpha(0.35)
+                                } else {
+                                    colors.border.scale_alpha(0.5)
+                                }
+                                .into(),
+                            ),
+                            ..Default::default()
+                        }
+                    });
+                let resize_handle = widget::mouse_area(
+                    container(line)
+                        .align_right(HANDLE_WIDTH)
+                        .height(Fill)
+                        .style(move |theme| colors.get(theme).bar()),
+                )
+                .on_press(Message::SidebarResizeStart)
+                .on_double_click(Message::SidebarResizeReset)
+                .interaction(iced::mouse::Interaction::ResizingHorizontally);
+                let right_pane = if self.config.window.menu_bar {
+                    column![menus, editor]
+                } else {
+                    column![editor]
+                }
+                .width(Fill)
+                .height(Fill);
+                column![row![sidebar, resize_handle, right_pane]
+                    .width(Fill)
+                    .height(Fill)]
+            }
+        };
         if self.config.window.status_bar {
             let cursor = doc.content.cursor().position;
             let column = doc
                 .content
                 .line(cursor.line)
-                .map(|l| l.text[..cursor.column.min(l.text.len())].chars().count())
+                .map(|l| {
+                    let mut end = cursor.column.min(l.text.len());
+                    while !l.text.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    l.text[..end].chars().count()
+                })
                 .unwrap_or(0);
             let divider = || {
                 container(space::horizontal().width(1).height(10)).style(move |theme| {
@@ -289,6 +413,47 @@ impl App {
                     }
                 }),
             );
+        }
+        let custom_titlebar = cfg!(target_os = "macos")
+            && self
+                .config
+                .window
+                .title_bar
+                .decorated(desktop::running_on_tiling_compositor());
+        let titlebar_height = if custom_titlebar { 29.0 } else { 0.0 };
+        if custom_titlebar {
+            let titlebar = widget::mouse_area(
+                container(
+                    row![
+                        text("RusTXT — ")
+                            .size(13.0)
+                            .font(bold_font())
+                            .style(move |theme| text::Style {
+                                color: Some(colors.get(theme).foreground.scale_alpha(0.88)),
+                            }),
+                        text(self.document_title())
+                            .size(13.0)
+                            .wrapping(text::Wrapping::None)
+                            .style(move |theme| text::Style {
+                                color: Some(colors.get(theme).foreground.scale_alpha(0.72)),
+                            }),
+                    ]
+                    .height(Fill)
+                    .align_y(iced::Center),
+                )
+                .padding(iced::Padding {
+                    top: 0.0,
+                    right: 12.0,
+                    bottom: 0.0,
+                    left: 78.0,
+                })
+                .width(Fill)
+                .height(28)
+                .style(move |theme| colors.get(theme).bar()),
+            )
+            .on_press(Message::DragWindow)
+            .on_double_click(Message::MaximizeWindow);
+            body = column![titlebar, separator(), body.height(Fill).width(Fill)];
         }
         let base: Element<'_, Message> = container(body).height(Fill).width(Fill).into();
         if let Some(error) = &self.error {
@@ -375,59 +540,229 @@ impl App {
                     text(format!("Version {VERSION}")),
                     text("A dead simple, recoverable plain text editor."),
                     text("Built with Rust and Iced. MIT license."),
-                    button("View latest release").on_press(Message::OpenLink(format!(
-                        "{}/releases/latest",
-                        rustxt_core::update::REPOSITORY
-                    ))),
+                    row![
+                        button("GitHub repository")
+                            .on_press(Message::OpenLink(rustxt_core::update::REPOSITORY.into())),
+                        button("View latest release").on_press(Message::OpenLink(format!(
+                            "{}/releases/latest",
+                            rustxt_core::update::REPOSITORY
+                        ))),
+                    ]
+                    .spacing(12),
                     button("Close").on_press(Message::Dismiss)
                 ]
                 .spacing(16),
             );
         }
-        if let Some(menu) = self.menu {
-            let left = match menu {
-                Menu::File => 4.0,
-                Menu::Edit => 50.0,
-                Menu::View => 97.0,
-                _ => 151.0,
-            };
+        if self.root_menu || self.menu.is_some() {
             let mut layers = widget::stack![
                 base,
                 widget::opaque(
                     widget::mouse_area(container(space::vertical()).width(Fill).height(Fill))
                         .on_press(Message::CloseMenu)
-                ),
-                container(widget::opaque(self.menu_panel(menu))).padding(iced::Padding {
-                    top: 79.0,
-                    left,
-                    right: 0.0,
-                    bottom: 0.0
-                })
+                )
             ];
-            if let Some(submenu) = self.submenu {
-                let (x, y) = match submenu {
-                    Menu::Recent => (left + 262.0, 149.0),
-                    _ => (left + 134.0, 79.0),
+            if self.root_menu {
+                let (root_left, root_top) = match self.config.window.tab_position {
+                    TabPosition::Left => (
+                        (sidebar_width - super::menus::ROOT_MENU_WIDTH - 6.0).max(6.0),
+                        titlebar_height + 42.0,
+                    ),
+                    TabPosition::Top => (
+                        (self.window_size.width - super::menus::ROOT_MENU_WIDTH - 6.0).max(6.0),
+                        titlebar_height + 46.0,
+                    ),
                 };
-                layers = layers.push(container(widget::opaque(self.menu_panel(submenu))).padding(
+                layers = layers.push(container(widget::opaque(self.root_menu_panel())).padding(
                     iced::Padding {
-                        top: y,
-                        left: x,
+                        top: root_top,
+                        left: root_left,
                         right: 0.0,
                         bottom: 0.0,
                     },
                 ));
+                if let Some(menu) = self.menu {
+                    let row_offset = match menu {
+                        Menu::File => 0.0,
+                        Menu::Edit => 32.0,
+                        Menu::View => 64.0,
+                        _ => 96.0,
+                    };
+                    let menu_top = root_top + row_offset;
+                    let menu_w = super::menus::menu_width(menu);
+                    let menu_left = match self.config.window.tab_position {
+                        TabPosition::Left => root_left + super::menus::ROOT_MENU_WIDTH - 2.0,
+                        TabPosition::Top => (root_left - menu_w + 2.0).max(6.0),
+                    };
+                    layers = layers.push(container(widget::opaque(self.menu_panel(menu))).padding(
+                        iced::Padding {
+                            top: menu_top,
+                            left: menu_left,
+                            right: 0.0,
+                            bottom: 0.0,
+                        },
+                    ));
+                    if let Some(submenu) = self.submenu {
+                        let sub_y = match submenu {
+                            Menu::Recent => menu_top + 70.0,
+                            _ => menu_top,
+                        };
+                        let sub_w = super::menus::menu_width(submenu);
+                        let sub_x = match self.config.window.tab_position {
+                            TabPosition::Left => menu_left + menu_w - 2.0,
+                            TabPosition::Top => (menu_left - sub_w + 2.0).max(6.0),
+                        };
+                        layers = layers.push(
+                            container(widget::opaque(self.menu_panel(submenu))).padding(
+                                iced::Padding {
+                                    top: sub_y,
+                                    left: sub_x,
+                                    right: 0.0,
+                                    bottom: 0.0,
+                                },
+                            ),
+                        );
+                    }
+                }
+            } else if let Some(menu) = self.menu {
+                let (menu_left_offset, menu_top) = match self.config.window.tab_position {
+                    TabPosition::Top => (0.0, titlebar_height + 79.0),
+                    TabPosition::Left => (sidebar_width, titlebar_height + 31.0),
+                };
+                let left = menu_left_offset
+                    + match menu {
+                        Menu::File => 4.0,
+                        Menu::Edit => 50.0,
+                        Menu::View => 97.0,
+                        _ => 151.0,
+                    };
+                layers = layers.push(container(widget::opaque(self.menu_panel(menu))).padding(
+                    iced::Padding {
+                        top: menu_top,
+                        left,
+                        right: 0.0,
+                        bottom: 0.0,
+                    },
+                ));
+                if let Some(submenu) = self.submenu {
+                    let (x, y) = match submenu {
+                        Menu::Recent => (left + 262.0, menu_top + 70.0),
+                        _ => (left + 134.0, menu_top),
+                    };
+                    layers =
+                        layers.push(container(widget::opaque(self.menu_panel(submenu))).padding(
+                            iced::Padding {
+                                top: y,
+                                left: x,
+                                right: 0.0,
+                                bottom: 0.0,
+                            },
+                        ));
+                }
             }
             return layers.into();
         }
 
         base
     }
+    fn tab_item(
+        &self,
+        index: usize,
+        slot_size: f32,
+        dot_size: f32,
+        max_chars: usize,
+        align: iced::alignment::Horizontal,
+        width: iced::Length,
+    ) -> Element<'_, Message> {
+        let colors = self.colors();
+        let flat = move |theme: &Theme, status| colors.get(theme).flat(status, false);
+        let doc = &self.docs[index];
+        let selected = index == self.active;
+        let dot = container(
+            container(space::horizontal().width(dot_size).height(dot_size)).style(move |theme| {
+                container::Style {
+                    background: doc.state.dirty.then(|| colors.get(theme).foreground.into()),
+                    border: iced::Border {
+                        radius: (dot_size / 2.0).into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }
+            }),
+        )
+        .width(slot_size)
+        .height(slot_size)
+        .center(slot_size);
+        let label = doc.state.display_title();
+        let title = super::truncate_label(label, max_chars);
+        let tooltip = if doc.state.file_path.is_some() {
+            doc.state.title.clone()
+        } else {
+            super::truncate_label(label, 60)
+        };
+        let base = button(
+            row![
+                dot,
+                text(title)
+                    .size(UI)
+                    .width(Fill)
+                    .align_x(align)
+                    .wrapping(text::Wrapping::None),
+                space::horizontal().width(22)
+            ]
+            .height(Fill)
+            .align_y(iced::Center)
+            .spacing(8),
+        )
+        .padding([0, 10])
+        .width(width)
+        .height(34)
+        .on_press(Message::Select(index))
+        .style(move |theme, status| colors.get(theme).flat(status, selected));
+        let close = container(
+            button(container(icon(Icon::Close)).center(Fill))
+                .width(24)
+                .height(24)
+                .padding(0)
+                .style(flat)
+                .on_press(Message::Close(index)),
+        )
+        .align_right(Fill)
+        .center_y(Fill)
+        .padding([0, 6]);
+        let tab: Element<'_, Message> = if selected {
+            widget::stack![base, close].into()
+        } else {
+            widget::hover(base, close)
+        };
+        hint(
+            widget::mouse_area(tab).on_middle_press(Message::Close(index)),
+            tooltip,
+            colors,
+        )
+    }
+}
+
+fn header_button<'a>(
+    colors: crate::style::Resolver<'a>,
+    svg: iced::widget::Svg<'a>,
+    width: f32,
+    height: f32,
+    active: bool,
+    msg: Message,
+) -> Element<'a, Message> {
+    button(container(svg).center(Fill))
+        .width(width)
+        .height(height)
+        .padding(0)
+        .style(move |theme, status| colors.get(theme).flat(status, active))
+        .on_press(msg)
+        .into()
 }
 
 pub(super) fn hint<'a>(
     control: impl Into<Element<'a, Message>>,
-    description: &'a str,
+    description: impl text::IntoFragment<'a>,
     colors: crate::style::Resolver<'a>,
 ) -> Element<'a, Message> {
     widget::tooltip(

@@ -200,6 +200,8 @@ with tempfile.TemporaryDirectory(prefix='rustxt-regressions-') as temp:
 
     with check('menu-bar-seam', temp) as (h, root):
         app, db = h.app, h.database
+        (root / 'config/rustxt').mkdir(parents=True, exist_ok=True)
+        (root / 'config/rustxt/config.toml').write_text('[window]\nmenu_bar = true\ntab_position = "top"\n')
         long = root / 'long.txt'
         long.write_text(''.join(f'line {i:03d} fdfdffghfdfdffgh\n' for i in range(90)))
         launch(h, long)
@@ -229,6 +231,8 @@ with tempfile.TemporaryDirectory(prefix='rustxt-regressions-') as temp:
 
     with check('long-tab-titles', temp) as (h, root):
         app, db = h.app, h.database
+        (root / 'config/rustxt').mkdir(parents=True, exist_ok=True)
+        (root / 'config/rustxt/config.toml').write_text('[window]\nmenu_bar = true\ntab_position = "top"\n')
         files = [root / f'a-very-long-document-name-number-{n}.txt' for n in range(3)]
         for path in files:
             path.write_text('x\n')

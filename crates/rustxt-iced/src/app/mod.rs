@@ -45,6 +45,14 @@ const FAST_TICK: Duration = Duration::from_millis(250);
 const SLOW_TICK: Duration = Duration::from_secs(1);
 
 const EDITOR: &str = "editor";
+pub(super) const MIN_SIDEBAR_WIDTH: f32 = 200.0;
+pub(super) const DEFAULT_SIDEBAR_WIDTH: f32 = 220.0;
+pub(super) const MAX_SIDEBAR_WIDTH: f32 = 420.0;
+
+pub(super) fn clamped_sidebar_width(width: f32, window_width: f32) -> f32 {
+    let max = (window_width * 0.5).clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH);
+    width.clamp(MIN_SIDEBAR_WIDTH, max)
+}
 
 pub fn run() -> iced::Result {
     crate::fonts::configure(system_font("sans-serif"));
@@ -85,6 +93,12 @@ pub fn run() -> iced::Result {
         .window
         .title_bar
         .decorated(desktop::running_on_tiling_compositor());
+    #[cfg(target_os = "macos")]
+    let platform_specific = window::settings::PlatformSpecific {
+        title_hidden: decorations,
+        titlebar_transparent: decorations,
+        fullsize_content_view: decorations,
+    };
     let state = RefCell::new(Some(app));
     iced::application(
         move || {
@@ -107,6 +121,8 @@ pub fn run() -> iced::Result {
         min_size: Some(iced::Size::new(540.0, 360.0)),
         decorations,
         exit_on_close_request: false,
+        #[cfg(target_os = "macos")]
+        platform_specific,
         ..Default::default()
     })
     .settings(iced::Settings {
@@ -128,6 +144,7 @@ pub struct App {
     search: Search,
     find_open: bool,
     replace_open: bool,
+    root_menu: bool,
     menu: Option<Menu>,
     submenu: Option<Menu>,
     settings_open: bool,
@@ -171,6 +188,8 @@ pub struct App {
     ui_palette: Option<config::Palette>,
     save_queue: std::collections::VecDeque<String>,
     window_size: iced::Size,
+    sidebar_width: f32,
+    sidebar_dragging: bool,
     modifiers: keyboard::Modifiers,
 }
 
@@ -194,6 +213,11 @@ impl App {
                 ))
             })
             .unwrap_or(iced::Size::new(1000.0, 700.0));
+        let sidebar_width = storage
+            .get_state("sidebar_width")?
+            .and_then(|value| value.trim().parse::<f32>().ok())
+            .map(|width| clamped_sidebar_width(width, window_size.width))
+            .unwrap_or(DEFAULT_SIDEBAR_WIDTH);
         let mut notices = files::refresh_from_disk(&mut session.documents);
         if let Some(moved) = storage.recovered_from() {
             notices.insert(
@@ -231,6 +255,7 @@ impl App {
             search: Search::default(),
             find_open: false,
             replace_open: false,
+            root_menu: false,
             menu: None,
             submenu: None,
             settings_open: false,
@@ -263,6 +288,8 @@ impl App {
             ui_palette: None,
             save_queue: std::collections::VecDeque::new(),
             window_size,
+            sidebar_width,
+            sidebar_dragging: false,
             modifiers: keyboard::Modifiers::default(),
         };
         for path in arguments {
@@ -282,17 +309,40 @@ impl App {
     fn colors(&self) -> crate::style::Resolver<'_> {
         crate::style::Resolver::new(&self.color_cache, self.ui_palette.as_ref())
     }
-    fn title(&self) -> String {
+    pub(super) fn is_dark(&self) -> bool {
+        if let Some(theme) = &self.theme {
+            theme.palette().background.r < 0.5
+        } else {
+            self.color_cache
+                .get()
+                .is_some_and(|(palette, _)| palette.background.r < 0.5)
+        }
+    }
+    pub(super) fn close_menus(&mut self) {
+        self.root_menu = false;
+        self.menu = None;
+        self.submenu = None;
+    }
+    pub(super) fn document_title(&self) -> String {
         self.docs
             .get(self.active)
             .map(|d| {
-                format!(
-                    "{}{} — RusTXT",
-                    if d.state.dirty { "*" } else { "" },
-                    d.state.title
-                )
+                let label = if d.state.file_path.is_some() {
+                    d.state.title.clone()
+                } else {
+                    truncate_label(d.state.display_title(), 48)
+                };
+                format!("{}{label}", if d.state.dirty { "*" } else { "" })
             })
-            .unwrap_or_else(|| "RusTXT".into())
+            .unwrap_or_default()
+    }
+    fn title(&self) -> String {
+        let doc = self.document_title();
+        if doc.is_empty() {
+            "RusTXT".into()
+        } else {
+            format!("RusTXT — {doc}")
+        }
     }
     fn theme(&self) -> Option<Theme> {
         self.theme.clone()
@@ -304,7 +354,7 @@ impl App {
             self.settings_dirty.is_some() || self.layout_dirty.is_some(),
             self.reload.load(Ordering::Relaxed),
         );
-        Subscription::batch([
+        let mut subs = vec![
             iced::time::every(period).map(|_| Message::Tick),
             window::events().map(|(_, event)| Message::Window(event)),
             iced::event::listen_with(|event, status, _| {
@@ -329,7 +379,19 @@ impl App {
                 }
                 None
             }),
-        ])
+        ];
+        if self.sidebar_dragging {
+            subs.push(iced::event::listen_with(|event, _, _| match event {
+                Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+                    Some(Message::SidebarResize(position.x))
+                }
+                Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)) => {
+                    Some(Message::SidebarResizeEnd)
+                }
+                _ => None,
+            }));
+        }
+        Subscription::batch(subs)
     }
     fn doc(&self) -> &Document {
         &self.docs[self.active]
@@ -365,10 +427,13 @@ impl App {
         task
     }
     fn handle(&mut self, message: Message) -> Task<Message> {
-        let modal_open =
-            self.settings_open || self.about_open || self.go_open || self.discard_id.is_some();
+        let modal_open = self.error.is_some()
+            || self.settings_open
+            || self.about_open
+            || self.go_open
+            || self.discard_id.is_some();
         if modal_open
-            && matches!(
+            && (matches!(
                 message,
                 Message::Action(_)
                     | Message::Undo(_)
@@ -383,7 +448,19 @@ impl App {
                     | Message::NextTab(_)
                     | Message::New
                     | Message::Open
-            )
+                    | Message::Save(_)
+                    | Message::SaveAll
+                    | Message::Print
+                    | Message::GoTo
+                    | Message::ReopenLast
+                    | Message::Menu(_)
+                    | Message::RootMenu
+                    | Message::HoverMenu(_)
+                    | Message::Settings
+                    | Message::About
+                    | Message::Discard
+            ) || (!self.settings_open
+                && matches!(message, Message::ZoomBy(_) | Message::Zoom(_))))
         {
             return Task::none();
         }
@@ -406,6 +483,12 @@ impl App {
             | Message::Discard
             | Message::ConfirmDiscard(_)
             | Message::Print
+            | Message::SidebarResizeStart
+            | Message::SidebarResize(_)
+            | Message::SidebarResizeEnd
+            | Message::SidebarResizeReset
+            | Message::DragWindow
+            | Message::MaximizeWindow
             | Message::Window(_) => self.update_documents(message),
             Message::Modifiers(_)
             | Message::Action(_)
@@ -421,6 +504,7 @@ impl App {
             | Message::Wrap(_)
             | Message::Status(_)
             | Message::Theme(_)
+            | Message::ToggleTheme
             | Message::Font(_)
             | Message::ChooseFont
             | Message::FontFilter(_)
@@ -428,7 +512,9 @@ impl App {
             | Message::ResetFont
             | Message::ApplyFont
             | Message::Zoom(_)
-            | Message::Titlebar(_) => self.update_settings(message),
+            | Message::Titlebar(_)
+            | Message::TabPosition(_)
+            | Message::MenuBar(_) => self.update_settings(message),
             Message::ToggleReplace
             | Message::Find(_)
             | Message::Query(_)
@@ -439,9 +525,11 @@ impl App {
             | Message::FindNext(_)
             | Message::Replace
             | Message::ReplaceAll => self.update_find(message),
-            Message::CloseMenu | Message::Submenu(_) | Message::Menu(_) => {
-                self.update_menus(message)
-            }
+            Message::CloseMenu
+            | Message::Submenu(_)
+            | Message::Menu(_)
+            | Message::RootMenu
+            | Message::HoverMenu(_) => self.update_menus(message),
             Message::Dismiss
             | Message::About
             | Message::GoTo
@@ -463,6 +551,16 @@ fn tick_period(docs: &[Document], active: usize, deferred: bool, reload: bool) -
         FAST_TICK
     } else {
         SLOW_TICK
+    }
+}
+
+pub(super) fn truncate_label(text: &str, max_chars: usize) -> String {
+    let mut chars = text.chars();
+    let short: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{short}…")
+    } else {
+        short
     }
 }
 
@@ -499,5 +597,114 @@ mod tests {
         assert_eq!(tick_period(&docs, 0, false, true), FAST_TICK);
         assert_eq!(tick_period(&docs, 0, false, false), SLOW_TICK);
         assert_eq!(tick_period(&[], 0, false, false), SLOW_TICK);
+    }
+
+    #[test]
+    fn modal_guard_blocks_shortcuts_over_errors_but_allows_settings_zoom() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = crate::app::documents::tests::test_app(dir.path());
+        app.error = Some("disk full".into());
+
+        let _ = app.update(Message::New);
+        let _ = app.update(Message::GoTo);
+        let _ = app.update(Message::Menu(Menu::File));
+        let _ = app.update(Message::ZoomBy(10));
+        assert_eq!(app.docs.len(), 1);
+        assert!(!app.go_open);
+        assert!(app.menu.is_none());
+        assert_eq!(app.config.appearance.zoom, 100);
+
+        let _ = app.update(Message::Dismiss);
+        assert!(app.error.is_none());
+
+        app.settings_open = true;
+        let _ = app.update(Message::ZoomBy(10));
+        let _ = app.update(Message::GoTo);
+        assert_eq!(app.config.appearance.zoom, 110);
+        assert!(!app.go_open);
+    }
+
+    #[test]
+    fn toggle_theme_switches_strictly_between_light_and_dark() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = crate::app::documents::tests::test_app(dir.path());
+
+        let _ = app.update(Message::Theme("light".into()));
+        assert!(!app.is_dark());
+        let _ = app.update(Message::ToggleTheme);
+        assert_eq!(app.config.appearance.theme, "dark");
+        assert!(app.is_dark());
+        let _ = app.update(Message::ToggleTheme);
+        assert_eq!(app.config.appearance.theme, "light");
+        assert!(!app.is_dark());
+
+        // Under "auto", color_cache reflects the active system/resolved palette.
+        let _ = app.update(Message::Theme("auto".into()));
+        let _ = app.colors().get(&Theme::Dark);
+        assert!(app.is_dark());
+        let _ = app.update(Message::ToggleTheme);
+        assert_eq!(app.config.appearance.theme, "light");
+
+        let _ = app.update(Message::Theme("auto".into()));
+        let _ = app.colors().get(&Theme::Light);
+        assert!(!app.is_dark());
+        let _ = app.update(Message::ToggleTheme);
+        assert_eq!(app.config.appearance.theme, "dark");
+    }
+
+    #[test]
+    fn hidden_menu_bar_context_menu_lifecycle() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = crate::app::documents::tests::test_app(dir.path());
+        assert!(!app.config.window.menu_bar);
+
+        let _ = app.update(Message::MenuBar(true));
+        assert!(app.config.window.menu_bar);
+        let _ = app.update(Message::MenuBar(false));
+        assert!(!app.config.window.menu_bar);
+        assert!(!app.root_menu);
+
+        let _ = app.update(Message::RootMenu);
+        assert!(app.root_menu);
+        assert!(app.menu.is_none());
+
+        let _ = app.update(Message::HoverMenu(Menu::File));
+        assert!(app.root_menu);
+        assert_eq!(app.menu, Some(Menu::File));
+
+        let _ = app.update(Message::New);
+        assert!(!app.root_menu);
+        assert!(app.menu.is_none());
+        assert!(app.submenu.is_none());
+
+        let _ = app.update(Message::Menu(Menu::Edit));
+        assert!(app.root_menu);
+        assert_eq!(app.menu, Some(Menu::Edit));
+        let _ = app.update(Message::CloseMenu);
+        assert!(!app.root_menu);
+        assert!(app.menu.is_none());
+    }
+
+    #[test]
+    fn window_title_shows_app_name_prefix_dirty_marker_and_preview() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = crate::app::documents::tests::test_app(dir.path());
+        assert_eq!(app.title(), "RusTXT — Untitled 1");
+
+        app.doc_mut().replace(0..0, "\n  First note line");
+        assert_eq!(app.title(), "RusTXT — *First note line");
+
+        let long = "a".repeat(60);
+        let len = app.doc().state.content.len();
+        app.doc_mut().replace(0..len, &long);
+        assert_eq!(app.title(), format!("RusTXT — *{}…", "a".repeat(48)));
+
+        let file = dir.path().join("readme.md");
+        std::fs::write(&file, "# Hello").unwrap();
+        app.open_path(file);
+        assert_eq!(app.title(), "RusTXT — readme.md");
+
+        app.doc_mut().replace(0..0, "edit ");
+        assert_eq!(app.title(), "RusTXT — *readme.md");
     }
 }

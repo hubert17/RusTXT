@@ -2,4 +2,4 @@
 //! longer checks for or installs releases itself; package managers and the
 //! release page do that.
 
-pub const REPOSITORY: &str = "https://github.com/tsubaie/RusTXT";
+pub const REPOSITORY: &str = "https://github.com/hubert17/RusTXT";

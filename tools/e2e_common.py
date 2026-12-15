@@ -424,19 +424,23 @@ def distinct_colors(path, crop=None):
 
 def editor_region(app, shot):
     """(x, y, width, height) of the text area and its background colour, from
-    the window geometry and a screenshot: scan the centre column from both
-    ends until the editor background (the colour at the window centre, which
-    must be blank in `shot`) is reached; the rows above are the tab and menu
-    bars, the rows below the status bar."""
+    the window geometry and a screenshot: scan inside the right-hand portion
+    of the window (clear of any left tab sidebar) to find the top and bottom
+    edges, then scan horizontally across the vertical centre to find the left
+    edge of the editor."""
     geometry = app.geometry()
     width, height = geometry['WIDTH'], geometry['HEIGHT']
-    column = Image.load(shot, crop=(width // 2, 0, 1, height))
+    sample_x = (width * 2) // 3
+    column = Image.load(shot, crop=(sample_x, 0, 1, height))
     background = column.pixel(0, height // 2)
     top = next(y for y in range(height) if column.pixel(0, y) == background)
     bottom = next(y for y in range(height - 1, -1, -1) if column.pixel(0, y) == background)
-    assert 0.05 * height < top < 0.3 * height, f'Editor top edge {top} not plausible for a {height} px window'
+    assert 0 <= top < 0.3 * height, f'Editor top edge {top} not plausible for a {height} px window'
     assert bottom > 0.7 * height, f'Editor bottom edge {bottom} not plausible for a {height} px window'
-    return (0, top, width, bottom - top + 1), background
+    row = Image.load(shot, crop=(0, height // 2, width, 1))
+    left = next(x for x in range(width) if row.pixel(x, 0) == background)
+    assert 0 <= left < 0.5 * width, f'Editor left edge {left} not plausible for a {width} px window'
+    return (left, top, width - left, bottom - top + 1), background
 
 
 CARET_NOISE = 0.0005

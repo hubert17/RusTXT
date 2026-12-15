@@ -48,7 +48,9 @@ font = "DejaVu Sans Mono 11"
 
 [window]
 status_bar = true
+menu_bar = true
 title_bar = "hide"
+tab_position = "top"
 '''
 """theme="dark" rather than "auto" (which follows the system setting); the
 font is named (fonts-dejavu-core on the CI image) rather than left to

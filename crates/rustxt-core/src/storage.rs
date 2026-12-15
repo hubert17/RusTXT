@@ -120,13 +120,34 @@ impl DocumentState {
             self.title = Self::untitled(titles.into_iter(), self.line_ending).title;
         }
     }
+
+    /// Label to show for this document in tabs and titles: saved files keep
+    /// their filename (including extension), while unsaved notes preview their
+    /// first non-blank line (trimmed), falling back to `self.title` when empty.
+    pub fn display_title(&self) -> &str {
+        if self.file_path.is_some() {
+            return &self.title;
+        }
+        first_non_blank_line(&self.content).unwrap_or(&self.title)
+    }
+}
+
+fn first_non_blank_line(content: &str) -> Option<&str> {
+    let mut end = content.len().min(PREVIEW_FETCH as usize);
+    while !content.is_char_boundary(end) {
+        end -= 1;
+    }
+    content[..end]
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
 }
 
 /// The label a closed note gets in the Recently closed menu: its first
 /// non-blank line, shortened, so notes are told apart by what they say
 /// instead of all reading "Untitled 1". Files keep their file name.
 fn preview_title(content: &str, fallback: &str) -> String {
-    let Some(line) = content.lines().map(str::trim).find(|line| !line.is_empty()) else {
+    let Some(line) = first_non_blank_line(content) else {
         return fallback.to_string();
     };
     let mut preview: String = line.chars().take(PREVIEW_CHARS).collect();
@@ -215,7 +236,7 @@ impl Storage {
     /// old file went so the user can be told.
     pub fn open(path: &Path) -> Result<Self, String> {
         if let Some(parent) = path.parent() {
-            create_private_dir(parent)?;
+            crate::files::create_private_dir(parent)?;
         }
         match connect(path) {
             Ok(connection) => Ok(Self {
@@ -468,16 +489,6 @@ impl Storage {
             .optional()
             .map_err(text)
     }
-}
-
-/// The data directory holds unsaved text, so it is created readable by its
-/// owner only. An existing directory keeps whatever mode it has.
-fn create_private_dir(dir: &Path) -> Result<(), String> {
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(dir).map_err(text)
 }
 
 /// Open the database at `path` and bring its schema up to date. Any failure
@@ -1064,5 +1075,27 @@ mod tests {
         let storage = Storage::open(&path).unwrap();
         let session = storage.restore_session().unwrap();
         assert_eq!(session.documents[0].line_ending, LineEnding::Lf);
+    }
+
+    #[test]
+    fn display_title_previews_untitled_notes_and_keeps_saved_filenames() {
+        let mut note = DocumentState::untitled(std::iter::empty(), LineEnding::Lf);
+        assert_eq!(note.display_title(), "Untitled 1");
+
+        note.content = "   \n\t\n".into();
+        assert_eq!(note.display_title(), "Untitled 1");
+
+        note.content = "\n  \n  Shopping list  \nMilk".into();
+        assert_eq!(note.display_title(), "Shopping list");
+
+        // Multi-byte UTF-8 boundary right across PREVIEW_FETCH stays valid.
+        note.content = format!("{}é", "a".repeat(PREVIEW_FETCH as usize - 1));
+        assert_eq!(note.display_title().len(), PREVIEW_FETCH as usize - 1);
+
+        let mut saved = saved_file("s", 0);
+        saved.title = "notes.md".into();
+        saved.file_path = Some("/tmp/notes.md".into());
+        saved.content = "# Heading".into();
+        assert_eq!(saved.display_title(), "notes.md");
     }
 }

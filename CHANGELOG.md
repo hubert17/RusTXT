@@ -7,14 +7,55 @@ accompany each GitHub Release live in `docs/releases/<version>.md`.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-15
+
+### Added
+
+- Draggable left tab sidebar (`window.tab_position = "left"`) ordered newest at
+  top to oldest at bottom, with visual `Ctrl+Tab` cycling, double-click divider
+  reset (`220 px`, clamped to `200–420 px`), dynamic tab title truncation, and
+  session-persisted width.
+- Live first-line preview titles for untitled/unsaved notes in tabs, tooltips,
+  and the window title (`RusTXT — …`), while saved files display their filename
+  with extension.
+- Instant light/dark theme toggle button built into the tab header/sidebar.
+- Optional hidden menu bar (`window.menu_bar = false`) with a compact `⋮`
+  context-style menu popup for `File`, `Edit`, `View`, and `Settings`.
+- Lightweight macOS client-side title bar (with native traffic lights) so
+  `RusTXT — ` renders bold while the document title stays regular weight.
+
 ### Changed
 
+- Left tabs (`window.tab_position = "left"`) and hidden menu bar
+  (`window.menu_bar = false`) are now the defaults on all platforms.
+- Window title format changed to `RusTXT — <title>` (`*` before the document
+  title when dirty).
+- About dialog links to both the GitHub repository and latest release page
+  (`https://github.com/hubert17/RusTXT`).
 - Dependencies: `toml` 1.1, `rusqlite` 0.40 (bundled SQLite 3.53), `sha2` 0.11,
   `rfd` 0.17. The content fingerprint is hex-encoded by hand because `sha2`
   0.11 no longer formats digests directly; the output is unchanged.
 - Cargo resolver 3, so `cargo update` keeps the lockfile within the declared
   minimum Rust version (1.88) instead of pulling crates that need a newer
   compiler.
+
+### Fixed
+
+- `ConfigWatcher` no longer leaks its background thread and OS watcher handle
+  when dropped, and advances watches across multi-level nested directory
+  creation.
+- Print HTML files and their cache directory are created owner-only (`0600` /
+  `0700` on Unix) directly from creation rather than tightening permissions
+  after writing.
+- Reopening a closed file that is already open in another tab focuses the
+  existing tab (or preserves closed dirty drafts with a notice) instead of
+  creating duplicate tabs; discarding an earlier tab keeps the active tab index
+  aligned.
+- Zero-match `Replace all` and no-op bulk edits leave selection, clean state,
+  and undo history untouched.
+- `Alt+F/E/V/S` menu shortcuts match with Caps Lock on, macOS shortcut labels
+  show `Option` and `Cmd`, modal keyboard guards cover error dialogs and extra
+  shortcuts, and status-bar column counting checks UTF-8 character boundaries.
 
 ## [0.6.0] - 2026-10-14
 
@@ -103,5 +144,7 @@ accompany each GitHub Release live in `docs/releases/<version>.md`.
   configuration are shared with 0.4.x; close the old version before starting
   0.5.0.
 
-[Unreleased]: https://github.com/tsubaie/RusTXT/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/hubert17/RusTXT/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/hubert17/RusTXT/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/tsubaie/RusTXT/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/tsubaie/RusTXT/compare/v0.4.1...v0.5.0

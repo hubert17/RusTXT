@@ -40,7 +40,9 @@ defaults and reports the parse error instead of silently falling back.
 | `editor.word_wrap` | boolean | `true` | `true`, `false` | |
 | `editor.font` | string | `""` | `"<family> <size>"` or `""` | See [Font](#font). |
 | `window.status_bar` | boolean | `true` | `true`, `false` | |
+| `window.menu_bar` | boolean | `false` | `true`, `false` | Show the File, Edit, View, Settings bar; when `false` (default), a compact menu button appears in the tab bar/sidebar. |
 | `window.title_bar` | string | `"auto"` | `"auto"`, `"show"`, `"hide"` | `"auto"` hides the native title bar on tiling compositors such as Hyprland and keeps it elsewhere; the other two force it. Lowercase only. |
+| `window.tab_position` | string | `"left"` | `"left"`, `"top"` | `"left"` places tabs in a left sidebar (newest at top, default); `"top"` places tabs horizontally above the menu bar (oldest to newest). Lowercase only. |
 
 A complete file with the defaults:
 
@@ -55,7 +57,9 @@ font = ""
 
 [window]
 status_bar = true
+menu_bar = false
 title_bar = "auto"
+tab_position = "left"
 ```
 
 ### Font

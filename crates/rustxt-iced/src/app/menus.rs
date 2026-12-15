@@ -8,25 +8,100 @@ use iced::{
     Element, Fill, Task,
 };
 
+pub(super) const ROOT_MENU_WIDTH: f32 = 152.0;
+
+pub(super) fn menu_width(menu: Menu) -> f32 {
+    match menu {
+        Menu::File => 264.0,
+        Menu::Edit => 204.0,
+        Menu::View => 136.0,
+        Menu::Settings => 212.0,
+        _ => 300.0,
+    }
+}
+
 impl App {
     pub(super) fn update_menus(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::CloseMenu => {
-                self.menu = None;
+                self.close_menus();
                 return operation::focus(EDITOR);
             }
             Message::Submenu(menu) => self.submenu = menu,
-            Message::Menu(menu) => {
-                self.submenu = None;
-                self.menu = if self.menu == Some(menu) {
-                    None
+            Message::RootMenu => {
+                if self.root_menu {
+                    self.close_menus();
                 } else {
-                    Some(menu)
-                };
+                    self.root_menu = true;
+                    self.menu = None;
+                    self.submenu = None;
+                }
+            }
+            Message::HoverMenu(menu) => {
+                if self.root_menu && self.menu != Some(menu) {
+                    self.menu = Some(menu);
+                    self.submenu = None;
+                }
+            }
+            Message::Menu(menu) => {
+                if self.menu == Some(menu) {
+                    self.close_menus();
+                } else {
+                    self.root_menu = !self.config.window.menu_bar;
+                    self.menu = Some(menu);
+                    self.submenu = None;
+                }
             }
             _ => unreachable!("not a menu message"),
         }
         Task::none()
+    }
+    pub(super) fn root_menu_panel(&self) -> Element<'_, Message> {
+        let colors = self.colors();
+        let sections = [
+            ("File", Menu::File),
+            ("Edit", Menu::Edit),
+            ("View", Menu::View),
+            ("Settings", Menu::Settings),
+        ];
+        let mut items = column![];
+        for (label, section) in sections {
+            let selected = self.menu == Some(section);
+            let item = button(
+                row![
+                    text(label).size(UI).line_height(iced::Pixels(18.0)),
+                    space::horizontal(),
+                    icon(Icon::Right)
+                ]
+                .spacing(8)
+                .align_y(iced::Center),
+            )
+            .width(Fill)
+            .height(32)
+            .padding([7, 12])
+            .on_press(Message::HoverMenu(section))
+            .style(move |theme, status| {
+                let mut style = colors.get(theme).flat(status, selected);
+                style.border.radius = 4.0.into();
+                style
+            });
+            items = items.push(widget::mouse_area(item).on_enter(Message::HoverMenu(section)));
+        }
+        container(items)
+            .padding(6)
+            .width(ROOT_MENU_WIDTH)
+            .style(move |theme| {
+                let colors = colors.get(theme);
+                container::Style {
+                    border: iced::Border {
+                        color: colors.foreground.scale_alpha(0.2),
+                        width: 1.0,
+                        radius: 8.0.into(),
+                    },
+                    ..colors.panel()
+                }
+            })
+            .into()
     }
     pub(super) fn menu_panel(&self, menu: Menu) -> Element<'_, Message> {
         let colors = self.colors();
@@ -148,7 +223,7 @@ impl App {
             } else if !shortcut.is_empty() {
                 contents = contents.push(
                     text(if cfg!(target_os = "macos") {
-                        shortcut.replace("Ctrl", "Cmd")
+                        shortcut.replace("Ctrl", "Cmd").replace("Alt", "Option")
                     } else {
                         shortcut.into()
                     })
@@ -191,13 +266,7 @@ impl App {
         }
         container(items)
             .padding(6)
-            .width(match menu {
-                Menu::File => 264,
-                Menu::Edit => 204,
-                Menu::View => 136,
-                Menu::Settings => 212,
-                _ => 300,
-            })
+            .width(menu_width(menu))
             .style(move |theme| {
                 let colors = colors.get(theme);
                 container::Style {
@@ -268,10 +337,17 @@ pub(super) fn shortcut(key: Key<&str>, modifiers: keyboard::Modifiers) -> Option
         Key::Named(Named::F5) => Some(Message::Date),
         Key::Named(Named::F10) => Some(Message::Menu(Menu::File)),
         Key::Named(Named::Tab) if modifiers.control() => Some(Message::NextTab(modifiers.shift())),
-        Key::Character("f") if modifiers.alt() => Some(Message::Menu(Menu::File)),
-        Key::Character("e") if modifiers.alt() => Some(Message::Menu(Menu::Edit)),
-        Key::Character("v") if modifiers.alt() => Some(Message::Menu(Menu::View)),
-        Key::Character("s") if modifiers.alt() => Some(Message::Menu(Menu::Settings)),
+        Key::Character(character)
+            if modifiers.alt() && !modifiers.command() && !modifiers.control() =>
+        {
+            match character.to_lowercase().as_str() {
+                "f" => Some(Message::Menu(Menu::File)),
+                "e" => Some(Message::Menu(Menu::Edit)),
+                "v" => Some(Message::Menu(Menu::View)),
+                "s" => Some(Message::Menu(Menu::Settings)),
+                _ => None,
+            }
+        }
         _ => None,
     }
 }
@@ -305,5 +381,26 @@ mod tests {
             Some(Message::FindNext(true))
         ));
         assert!(shortcut(Key::Character("q"), keyboard::Modifiers::empty()).is_none());
+    }
+
+    #[test]
+    fn alt_menu_shortcuts_work_with_caps_lock_and_reject_extra_modifiers() {
+        assert!(matches!(
+            shortcut(Key::Character("f"), keyboard::Modifiers::ALT),
+            Some(Message::Menu(Menu::File))
+        ));
+        assert!(matches!(
+            shortcut(Key::Character("F"), keyboard::Modifiers::ALT),
+            Some(Message::Menu(Menu::File))
+        ));
+        assert!(matches!(
+            shortcut(Key::Character("S"), keyboard::Modifiers::ALT),
+            Some(Message::Menu(Menu::Settings))
+        ));
+        assert!(shortcut(
+            Key::Character("f"),
+            keyboard::Modifiers::ALT | keyboard::Modifiers::CTRL
+        )
+        .is_none());
     }
 }

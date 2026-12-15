@@ -27,6 +27,8 @@ pub const CONFIG_HEADER: &str = "\
 #   system's fonts automatically.
 # window.title_bar: \"auto\" hides the native title bar on tiling compositors such
 #   as Hyprland and keeps it elsewhere; \"show\" and \"hide\" force it.
+# window.tab_position: \"left\" (sidebar, newest at top) or \"top\" (oldest to newest).
+# window.menu_bar: false to hide the File/Edit/View/Settings bar (default), true to show it.
 #
 # Changes made here apply immediately while RusTXT is running.
 
@@ -77,18 +79,30 @@ impl Default for EditorConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TabPosition {
+    Top,
+    #[default]
+    Left,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct WindowConfig {
     pub status_bar: bool,
+    pub menu_bar: bool,
     pub title_bar: TitlebarMode,
+    pub tab_position: TabPosition,
 }
 
 impl Default for WindowConfig {
     fn default() -> Self {
         Self {
             status_bar: true,
+            menu_bar: false,
             title_bar: TitlebarMode::Auto,
+            tab_position: TabPosition::Left,
         }
     }
 }
@@ -504,7 +518,9 @@ blue = "#89b4fa"
         config.appearance.theme = "omarchy".into();
         config.appearance.zoom = 130;
         config.editor.word_wrap = false;
+        config.window.menu_bar = true;
         config.window.title_bar = TitlebarMode::Hide;
+        config.window.tab_position = TabPosition::Top;
         save(&paths, &config).unwrap();
         assert!(fs::read_to_string(paths.config_file())
             .unwrap()
@@ -519,6 +535,12 @@ blue = "#89b4fa"
             loaded.config.editor.word_wrap,
             "unspecified sections keep defaults"
         );
+        assert_eq!(
+            loaded.config.window.tab_position,
+            TabPosition::Left,
+            "tab_position defaults to left"
+        );
+        assert!(!loaded.config.window.menu_bar, "menu_bar defaults to false");
     }
 
     #[test]

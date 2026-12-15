@@ -61,6 +61,10 @@ impl App {
                     self.window_size.width as u32, self.window_size.height as u32
                 ),
             )?;
+            self.storage.set_state(
+                "sidebar_width",
+                &format!("{}", self.sidebar_width.round() as u32),
+            )?;
         }
         Ok(())
     }
@@ -72,13 +76,16 @@ impl App {
         self.docs.push(Document::new(state));
         self.active = self.docs.len() - 1;
     }
-    pub(super) fn open_path(&mut self, path: PathBuf) {
-        if let Some(index) = self.docs.iter().position(|d| {
+    fn open_tab_for(&self, path: &Path) -> Option<usize> {
+        self.docs.iter().position(|d| {
             d.state
                 .file_path
                 .as_ref()
-                .is_some_and(|p| files::same_file(std::path::Path::new(p), &path))
-        }) {
+                .is_some_and(|p| files::same_file(Path::new(p), path))
+        })
+    }
+    pub(super) fn open_path(&mut self, path: PathBuf) {
+        if let Some(index) = self.open_tab_for(&path) {
             self.active = index;
             return;
         }
@@ -162,7 +169,9 @@ impl App {
                 if count == 0 {
                     return Task::none();
                 }
-                return self.update(Message::Select(if backwards {
+                let reverse = self.config.window.tab_position == config::TabPosition::Left;
+                let step_back = backwards ^ reverse;
+                return self.update(Message::Select(if step_back {
                     (self.active + count - 1) % count
                 } else {
                     (self.active + 1) % count
@@ -222,14 +231,14 @@ impl App {
                 }
             }
             Message::New => {
-                self.menu = None;
+                self.close_menus();
                 self.new_document();
                 let result = self.persist();
                 self.report(result);
                 return operation::focus(EDITOR);
             }
             Message::Open => {
-                self.menu = None;
+                self.close_menus();
                 return window::oldest().and_then(|id| {
                     window::run(id, |window| {
                         let dialog = rfd::AsyncFileDialog::new()
@@ -256,11 +265,11 @@ impl App {
                 return operation::focus(EDITOR);
             }
             Message::Save(picker) => {
-                self.menu = None;
+                self.close_menus();
                 return self.save(self.active, picker);
             }
             Message::SaveAll => {
-                self.menu = None;
+                self.close_menus();
                 self.save_queue = self
                     .docs
                     .iter()
@@ -303,7 +312,7 @@ impl App {
                 if index < self.docs.len() {
                     self.active = index;
                 }
-                self.menu = None;
+                self.close_menus();
                 self.refresh_search();
                 let result = self.persist();
                 self.report(result);
@@ -360,9 +369,34 @@ impl App {
                 }
             }
             Message::Reopen(id) => {
-                self.menu = None;
+                self.close_menus();
                 match self.storage.reopen_document(&id) {
                     Ok(Some(mut state)) => {
+                        if let Some(existing) = state
+                            .file_path
+                            .as_deref()
+                            .and_then(|p| self.open_tab_for(Path::new(p)))
+                        {
+                            self.active = existing;
+                            if state.dirty {
+                                let _ = self.storage.close_document(&state.id, false);
+                                let result = self
+                                    .storage
+                                    .closed_documents()
+                                    .map(|closed| self.closed = closed);
+                                self.report(result);
+                                self.report(Err(format!(
+                                    "{} is already open in another tab. Close it first to reopen the unsaved draft.",
+                                    state.title
+                                )));
+                                return Task::none();
+                            }
+                            let _ = self.storage.close_document(&state.id, true);
+                            let result = self.persist();
+                            self.report(result);
+                            self.refresh_search();
+                            return operation::focus(EDITOR);
+                        }
                         state.ensure_unique_title(self.docs.iter().map(|d| d.state.title.as_str()));
                         let mut states = vec![state];
                         for problem in files::refresh_from_disk(&mut states) {
@@ -377,6 +411,7 @@ impl App {
                         }
                         let result = self.persist();
                         self.report(result);
+                        self.refresh_search();
                     }
                     Err(error) => self.error = Some(error),
                     _ => {}
@@ -384,7 +419,7 @@ impl App {
                 return operation::focus(EDITOR);
             }
             Message::Discard => {
-                self.menu = None;
+                self.close_menus();
                 self.discard_id = Some(self.doc().state.id.clone());
             }
             Message::ConfirmDiscard(id) => {
@@ -394,6 +429,9 @@ impl App {
                         return Task::none();
                     }
                     self.docs.remove(index);
+                    if self.active > index {
+                        self.active -= 1;
+                    }
                     self.active = self.active.min(self.docs.len().saturating_sub(1));
                     self.discard_id = None;
                     let result = self.persist();
@@ -402,20 +440,38 @@ impl App {
                         let _ = self.flush_deferred(true);
                         return iced::exit();
                     }
+                    self.refresh_search();
+                    return operation::focus(EDITOR);
                 }
             }
             Message::Print => {
-                self.menu = None;
+                self.close_menus();
                 let html = print_html(&self.doc().state.content);
                 let result = write_print_file(&self.paths.cache_dir, &html).and_then(|path| {
                     webbrowser::open(&path.to_string_lossy()).map_err(|e| e.to_string())
                 });
                 self.report(result);
             }
+            Message::SidebarResizeStart => self.sidebar_dragging = true,
+            Message::SidebarResize(x) => {
+                if self.sidebar_dragging {
+                    self.sidebar_width = super::clamped_sidebar_width(x, self.window_size.width);
+                    self.layout_dirty = Some(Instant::now());
+                }
+            }
+            Message::SidebarResizeEnd => self.sidebar_dragging = false,
+            Message::SidebarResizeReset => {
+                self.sidebar_dragging = false;
+                self.sidebar_width = super::DEFAULT_SIDEBAR_WIDTH;
+                self.layout_dirty = Some(Instant::now());
+            }
+            Message::DragWindow => return window::oldest().and_then(window::drag),
+            Message::MaximizeWindow => return window::oldest().and_then(window::toggle_maximize),
             Message::Window(window::Event::Resized(size)) => {
                 self.window_size = size;
                 self.layout_dirty = Some(Instant::now());
             }
+            Message::Window(window::Event::Unfocused) => self.sidebar_dragging = false,
             Message::Window(window::Event::CloseRequested) => return self.update(Message::Quit),
             Message::Window(window::Event::FileDropped(path)) => {
                 self.open_path(path);
@@ -443,13 +499,13 @@ impl App {
                 }
             }
             Message::Undo(redo) => {
-                self.menu = None;
+                self.close_menus();
                 self.doc_mut().undo(redo);
                 self.refresh_search();
                 return operation::focus(EDITOR);
             }
             Message::Copy(cut) => {
-                self.menu = None;
+                self.close_menus();
                 if let Some(value) = self.doc().content.selection() {
                     if cut {
                         let range = self.doc().selected_range();
@@ -460,7 +516,7 @@ impl App {
                 }
             }
             Message::Paste => {
-                self.menu = None;
+                self.close_menus();
                 return iced::clipboard::read().map(Message::Pasted);
             }
             Message::Pasted(value) => {
@@ -472,19 +528,19 @@ impl App {
                 return operation::focus(EDITOR);
             }
             Message::SelectAll => {
-                self.menu = None;
+                self.close_menus();
                 self.doc_mut().action(text_editor::Action::SelectAll);
                 return operation::focus(EDITOR);
             }
             Message::Delete => {
-                self.menu = None;
+                self.close_menus();
                 self.doc_mut()
                     .action(text_editor::Action::Edit(text_editor::Edit::Delete));
                 self.refresh_search();
                 return operation::focus(EDITOR);
             }
             Message::Date => {
-                self.menu = None;
+                self.close_menus();
                 let value = chrono::Local::now().format("%H:%M %Y-%m-%d").to_string();
                 let range = self.doc().selected_range();
                 self.doc_mut().replace(range, &value);
@@ -504,25 +560,18 @@ fn print_html(content: &str) -> String {
     format!("<!doctype html><meta charset=utf-8><title>RusTXT print</title><style>body{{font:12pt monospace}}pre{{white-space:pre-wrap;overflow-wrap:anywhere;unicode-bidi:plaintext}}@page{{margin:20mm}}</style><pre>{escaped}</pre><script>onload=()=>print()</script>")
 }
 
-/// Write the print page under a fresh random name, private to the user (the
-/// atomic save goes through a 0600 temporary file and the target is new, so
-/// that mode is kept), after clearing out pages older than `PRINT_MAX_AGE`.
+/// Write the print page under a fresh random name, private to the user
+/// (`atomic_save_private` writes a `0o600` temporary file before persisting),
+/// after clearing out pages older than `PRINT_MAX_AGE`.
 fn write_print_file(cache_dir: &Path, html: &str) -> Result<PathBuf, String> {
     use std::hash::{BuildHasher, Hasher};
-    std::fs::create_dir_all(cache_dir).map_err(|e| e.to_string())?;
+    files::create_private_dir(cache_dir)?;
     prune_print_files(cache_dir, PRINT_MAX_AGE);
     let nonce = std::collections::hash_map::RandomState::new()
         .build_hasher()
         .finish();
     let path = cache_dir.join(format!("print-{}-{nonce:016x}.html", std::process::id()));
-    files::atomic_save(&path, html.as_bytes())?;
-    // The page is a copy of the user's text; keep it owner-only regardless of umask.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
-            .map_err(|e| e.to_string())?;
-    }
+    files::atomic_save_private(&path, html.as_bytes())?;
     Ok(path)
 }
 
@@ -550,7 +599,7 @@ fn prune_print_files(dir: &Path, max_age: Duration) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::app) mod tests {
     use super::*;
 
     #[test]
@@ -567,6 +616,8 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
+            let dir_mode = std::fs::metadata(&cache).unwrap().permissions().mode();
+            assert_eq!(dir_mode & 0o777, 0o700, "dir mode {dir_mode:o}");
             let mode = std::fs::metadata(&first).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600, "mode {mode:o}");
         }
@@ -582,5 +633,170 @@ mod tests {
         assert!(!first.exists(), "hour-old print page should be pruned");
         assert!(second.exists() && third.exists());
         assert!(cache.join("other.html").exists());
+    }
+
+    pub(in crate::app) fn test_app(root: &Path) -> App {
+        let paths = config::Paths {
+            config_dir: root.join("config"),
+            data_dir: root.join("data"),
+            cache_dir: root.join("cache"),
+            omarchy_theme_dir: root.join("omarchy"),
+        };
+        let instance = crate::instance::Instance::acquire(&paths.data_dir, &[])
+            .unwrap()
+            .unwrap();
+        App::new(paths, Vec::new(), instance).unwrap()
+    }
+
+    #[test]
+    fn reopening_a_file_already_open_focuses_it_instead_of_duplicating() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = test_app(dir.path());
+        let file_path = dir.path().join("note.txt");
+        std::fs::write(&file_path, "saved on disk").unwrap();
+
+        // Open the file, close it cleanly, then re-open it via open_path (new id).
+        app.open_path(file_path.clone());
+        let closed_id = app.doc().state.id.clone();
+        let _ = app.update(Message::Close(app.active));
+        assert!(app.closed.iter().any(|c| c.id == closed_id));
+
+        app.open_path(file_path.clone());
+        let open_id = app.doc().state.id.clone();
+        let count_before = app.docs.len();
+        let _ = app.update(Message::Select(0));
+
+        let _ = app.update(Message::Reopen(closed_id.clone()));
+        assert_eq!(
+            app.docs.len(),
+            count_before,
+            "clean reopen must not duplicate"
+        );
+        assert_eq!(app.doc().state.id, open_id, "existing tab is focused");
+        assert!(!app.closed.iter().any(|c| c.id == closed_id));
+        assert!(app.error.is_none());
+
+        // Now close a dirty draft of the same file, reopen the file via open_path,
+        // and verify reopening the closed dirty draft refuses without losing it.
+        app.doc_mut().replace(0..0, "unsaved ");
+        assert!(app.doc().state.dirty);
+        let dirty_id = app.doc().state.id.clone();
+        let _ = app.update(Message::Close(app.active));
+        assert!(app.closed.iter().any(|c| c.id == dirty_id));
+
+        app.open_path(file_path);
+        let count_before_dirty = app.docs.len();
+        let _ = app.update(Message::Select(0));
+
+        let _ = app.update(Message::Reopen(dirty_id.clone()));
+        assert_eq!(app.docs.len(), count_before_dirty);
+        assert!(
+            app.closed.iter().any(|c| c.id == dirty_id),
+            "dirty draft stays recoverable"
+        );
+        assert!(app.error.take().is_some());
+    }
+
+    #[test]
+    fn confirm_discard_keeps_active_tab_aligned_when_discarding_earlier_tab() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = test_app(dir.path());
+        let _ = app.update(Message::New);
+        let _ = app.update(Message::New);
+        assert_eq!(app.docs.len(), 3);
+        let active_id = app.docs[2].state.id.clone();
+        let first_id = app.docs[0].state.id.clone();
+        assert_eq!(app.active, 2);
+
+        let _ = app.update(Message::ConfirmDiscard(first_id));
+        assert_eq!(app.docs.len(), 2);
+        assert_eq!(app.active, 1);
+        assert_eq!(app.doc().state.id, active_id);
+    }
+
+    #[test]
+    fn tab_cycling_follows_visual_order_for_top_and_left_tabs() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = test_app(dir.path());
+        let _ = app.update(Message::New);
+        let _ = app.update(Message::New);
+        assert_eq!(app.docs.len(), 3);
+        assert_eq!(app.config.window.tab_position, config::TabPosition::Left);
+
+        let _ = app.update(Message::TabPosition("top".into()));
+        assert_eq!(app.config.window.tab_position, config::TabPosition::Top);
+        let _ = app.update(Message::Select(0));
+        assert_eq!(app.active, 0);
+        let _ = app.update(Message::NextTab(false));
+        assert_eq!(app.active, 1);
+        let _ = app.update(Message::NextTab(false));
+        assert_eq!(app.active, 2);
+        let _ = app.update(Message::NextTab(false));
+        assert_eq!(app.active, 0);
+        let _ = app.update(Message::NextTab(true));
+        assert_eq!(app.active, 2);
+
+        let _ = app.update(Message::TabPosition("left".into()));
+        assert_eq!(app.config.window.tab_position, config::TabPosition::Left);
+        let _ = app.update(Message::Select(2));
+        let _ = app.update(Message::NextTab(false));
+        assert_eq!(app.active, 1);
+        let _ = app.update(Message::NextTab(false));
+        assert_eq!(app.active, 0);
+        let _ = app.update(Message::NextTab(false));
+        assert_eq!(app.active, 2);
+        let _ = app.update(Message::NextTab(true));
+        assert_eq!(app.active, 0);
+    }
+
+    #[test]
+    fn sidebar_resize_clamps_persists_and_resets() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = config::Paths {
+            config_dir: dir.path().join("config"),
+            data_dir: dir.path().join("data"),
+            cache_dir: dir.path().join("cache"),
+            omarchy_theme_dir: dir.path().join("omarchy"),
+        };
+        {
+            let instance = crate::instance::Instance::acquire(&paths.data_dir, &[])
+                .unwrap()
+                .unwrap();
+            let mut app = App::new(paths.clone(), Vec::new(), instance).unwrap();
+            assert_eq!(app.sidebar_width, crate::app::DEFAULT_SIDEBAR_WIDTH);
+
+            // Resize events without an active drag are ignored.
+            let _ = app.update(Message::SidebarResize(310.0));
+            assert_eq!(app.sidebar_width, crate::app::DEFAULT_SIDEBAR_WIDTH);
+
+            let _ = app.update(Message::SidebarResizeStart);
+            let _ = app.update(Message::SidebarResize(100.0));
+            assert_eq!(app.sidebar_width, crate::app::MIN_SIDEBAR_WIDTH);
+
+            let _ = app.update(Message::SidebarResize(900.0));
+            assert_eq!(app.sidebar_width, crate::app::MAX_SIDEBAR_WIDTH);
+
+            let _ = app.update(Message::SidebarResize(310.0));
+            assert_eq!(app.sidebar_width, 310.0);
+            let _ = app.update(Message::SidebarResizeEnd);
+            assert!(!app.sidebar_dragging);
+
+            assert!(
+                crate::app::view::sidebar_max_chars(310.0)
+                    > crate::app::view::sidebar_max_chars(crate::app::DEFAULT_SIDEBAR_WIDTH)
+            );
+
+            app.flush_deferred(true).unwrap();
+        }
+
+        // A fresh session restores the saved sidebar width.
+        let instance = crate::instance::Instance::acquire(&paths.data_dir, &[])
+            .unwrap()
+            .unwrap();
+        let mut restored = App::new(paths, Vec::new(), instance).unwrap();
+        assert_eq!(restored.sidebar_width, 310.0);
+
+        let _ = restored.update(Message::SidebarResizeReset);
+        assert_eq!(restored.sidebar_width, crate::app::DEFAULT_SIDEBAR_WIDTH);
     }
 }

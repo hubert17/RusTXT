@@ -49,7 +49,9 @@ with tempfile.TemporaryDirectory(prefix='rustxt-rendering-') as temp:
     env = sandbox_env(root, scale=SCALE)
     config = root / 'config/rustxt'
     (config / 'themes').mkdir(parents=True)
-    (config / 'config.toml').write_text('[appearance]\ntheme="parity"\n[window]\ntitle_bar="hide"\n')
+    (config / 'config.toml').write_text(
+        '[appearance]\ntheme="parity"\n[window]\ntitle_bar="hide"\nmenu_bar=true\ntab_position="top"\n'
+    )
     (config / 'themes/parity.toml').write_text(
         'mode="dark"\nbackground="#1e1e2e"\nforeground="#cdd6f4"\nchrome="#161622"\nmenu="#313244"\naccent="#89b4fa"\n')
 

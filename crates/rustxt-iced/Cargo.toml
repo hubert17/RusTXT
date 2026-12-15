@@ -48,7 +48,7 @@ assets = [
 name = "rustxt"
 summary = "Dead simple, recoverable text editor built with Rust and Iced"
 license = "MIT"
-url = "https://github.com/tsubaie/RusTXT"
+url = "https://github.com/hubert17/RusTXT"
 assets = [
   { source = "target/release/rustxt-iced", dest = "/usr/bin/rustxt", mode = "755" },
   { source = "data/com.tsubaie.rustxt.desktop", dest = "/usr/share/applications/com.tsubaie.rustxt.desktop", mode = "644" },

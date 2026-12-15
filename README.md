@@ -10,7 +10,7 @@ released app has no GTK dependency.
 
 ## Download and install
 
-Get the packages from [the latest release](https://github.com/tsubaie/RusTXT/releases/latest).
+Get the packages from [the latest release](https://github.com/hubert17/RusTXT/releases/latest) or view the source on [GitHub](https://github.com/hubert17/RusTXT).
 
 | Platform | Download and installation |
 |---|---|
@@ -36,6 +36,15 @@ See [SECURITY.md](SECURITY.md) for what the app stores on disk.
 ## Features
 
 - Tabs, keyboard shortcuts, file drag and drop, and single-instance file forwarding.
+- Draggable left tab sidebar by default (ordered newest at top to oldest at
+  bottom, with visual `Ctrl+Tab` cycling, double-click divider reset, and
+  session-persisted width) or classic horizontal top tab bar (`window.tab_position`).
+- Live first-line preview labels for untitled/unsaved notes in tabs, tooltips,
+  and the window title (`RusTXT — …`), while saved files display their filename
+  with extension.
+- Instant light/dark theme toggle button built into the tab header/sidebar.
+- Optional hidden menu bar (`window.menu_bar`, hidden by default) with a compact
+  context-style menu button (`⋮`) that expands `File`, `Edit`, `View`, and `Settings`.
 - SQLite recovery snapshots every 250 ms while editing, including unsaved notes.
 - Undo/redo history and cursor/scroll positions restored across restarts.
 - Close a tab and reopen it with Ctrl+Shift+T. Permanent discard requires
@@ -48,9 +57,11 @@ See [SECURITY.md](SECURITY.md) for what the app stores on disk.
 - System, light, dark, Omarchy, and custom themes; live configuration reloads.
 - Native file dialogs. Printing opens a local print view in the default browser.
 
-The interface uses in-window menus. On macOS, command shortcuts use Cmd; tab
-cycling uses Ctrl+Tab. The About dialog links to the latest release page; the
-app never downloads or replaces its own executable.
+The interface uses in-window menus (via the compact `⋮` context menu when the
+menu bar is hidden, or the top bar when enabled). On macOS, command shortcuts
+use Cmd; tab cycling uses Ctrl+Tab. The About dialog links to the GitHub
+repository and latest release page; the app never downloads or replaces its own
+executable.
 
 ## Keyboard shortcuts
 
@@ -104,7 +115,9 @@ at `%APPDATA%\rustxt\config.toml` on Windows.
 | `editor.word_wrap` | `true` | `true` / `false` |
 | `editor.font` | `""` (system monospace) | one family name and a point size, e.g. `"JetBrains Mono 12"` |
 | `window.status_bar` | `true` | `true` / `false` |
+| `window.menu_bar` | `false` | `true` / `false` |
 | `window.title_bar` | `"auto"` | `"auto"`, `"show"`, `"hide"` |
+| `window.tab_position` | `"left"` | `"left"`, `"top"` |
 
 A comma-separated font family list is not supported: only the first family is
 used. See [docs/configuration.md](docs/configuration.md) for every key, the

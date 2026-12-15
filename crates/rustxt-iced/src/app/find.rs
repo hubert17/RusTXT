@@ -35,7 +35,7 @@ impl App {
                 self.replace_open = !self.replace_open;
             }
             Message::Find(replace) => {
-                self.menu = None;
+                self.close_menus();
                 let selection = self.doc().selected_range();
                 let selected = &self.doc().state.content[selection];
                 if !selected.is_empty() && !selected.contains('\n') {
@@ -64,8 +64,7 @@ impl App {
                 self.refresh_search();
             }
             Message::FindNext(backwards) => {
-                self.menu = None;
-                self.submenu = None;
+                self.close_menus();
                 if self.search_stale {
                     self.rebuild_search();
                 }
@@ -95,9 +94,11 @@ impl App {
                     let doc = &self.docs[self.active];
                     match self.search.replace_all(&doc.state.content) {
                         Ok(next) => {
-                            let len = self.doc().state.content.len();
-                            self.doc_mut().replace(0..len, &next);
-                            self.refresh_search();
+                            if next != doc.state.content {
+                                let len = doc.state.content.len();
+                                self.doc_mut().replace(0..len, &next);
+                                self.refresh_search();
+                            }
                         }
                         Err(error) => self.report(Err(error)),
                     }
@@ -140,7 +141,13 @@ impl App {
         let tool = |kind, message| {
             let description = match &message {
                 Message::ToggleReplace if self.replace_open => "Hide replacement controls",
-                Message::ToggleReplace => "Show replacement controls (Ctrl+H)",
+                Message::ToggleReplace => {
+                    if cfg!(target_os = "macos") {
+                        "Show replacement controls (Cmd+H)"
+                    } else {
+                        "Show replacement controls (Ctrl+H)"
+                    }
+                }
                 Message::FindNext(true) => "Find previous match (Shift+F3)",
                 Message::FindNext(false) => "Find next match (F3)",
                 _ => "Close Find and Replace (Esc)",
@@ -270,5 +277,30 @@ impl App {
             .padding(6)
             .style(move |theme| colors.get(theme).panel());
         card.into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::documents::tests::test_app;
+
+    #[test]
+    fn zero_match_replace_all_leaves_selection_and_undo_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = test_app(dir.path());
+        let file = dir.path().join("note.txt");
+        std::fs::write(&file, "hello world").unwrap();
+        app.open_path(file);
+        app.doc_mut().select(0..5);
+        let selection_before = app.doc().selected_range();
+
+        let _ = app.update(Message::Find(true));
+        let _ = app.update(Message::Query("missing".into()));
+        let _ = app.update(Message::ReplaceAll);
+
+        assert!(!app.doc().state.dirty);
+        assert!(!app.doc().can_undo());
+        assert_eq!(app.doc().selected_range(), selection_before);
     }
 }

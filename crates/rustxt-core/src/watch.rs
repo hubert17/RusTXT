@@ -52,7 +52,7 @@ pub fn watch(
     }
 
     let watcher = Arc::new(Mutex::new(watcher));
-    let shared = Arc::clone(&watcher);
+    let weak = Arc::downgrade(&watcher);
     thread::Builder::new()
         .name("rustxt-config-watch".into())
         .spawn(move || loop {
@@ -68,12 +68,22 @@ pub fn watch(
                 }
             }
             if !pending.is_empty() {
+                let Some(shared) = weak.upgrade() else {
+                    return;
+                };
                 if let Ok(mut watcher) = shared.lock() {
                     pending.retain(|directory| {
-                        !(directory.is_dir()
-                            && add_watch(&mut watcher, &mut watched, directory).is_ok())
+                        if directory.is_dir()
+                            && add_watch(&mut watcher, &mut watched, directory).is_ok()
+                        {
+                            return false;
+                        }
+                        if let Some(ancestor) = existing_ancestor(directory) {
+                            let _ = add_watch(&mut watcher, &mut watched, &ancestor);
+                        }
+                        true
                     });
-                }
+                };
             }
             on_change();
         })
@@ -159,5 +169,60 @@ mod tests {
         fs::write(themes.join("solar.toml"), "x").unwrap();
         wait_for(&hits, 2);
         assert_eq!(hits.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn dropping_config_watcher_stops_the_background_thread() {
+        use std::sync::atomic::AtomicBool;
+
+        struct Guard(Arc<AtomicBool>);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let dropped = Arc::new(AtomicBool::new(false));
+        let guard = Guard(Arc::clone(&dropped));
+        let watcher = watch(vec![dir.path().to_path_buf()], move || {
+            let _ = &guard;
+        })
+        .unwrap();
+
+        drop(watcher);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !dropped.load(Ordering::SeqCst) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            dropped.load(Ordering::SeqCst),
+            "background watch thread did not exit when ConfigWatcher was dropped"
+        );
+    }
+
+    #[test]
+    fn multi_step_nested_directory_creation_is_watched() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a");
+        let b = a.join("b");
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&hits);
+        let _watcher = watch(vec![b.clone()], move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        })
+        .unwrap();
+
+        fs::create_dir(&a).unwrap();
+        wait_for(&hits, 1);
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+        fs::create_dir(&b).unwrap();
+        wait_for(&hits, 2);
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+
+        fs::write(b.join("solar.toml"), "x").unwrap();
+        wait_for(&hits, 3);
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
     }
 }
