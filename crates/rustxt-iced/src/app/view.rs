@@ -121,7 +121,7 @@ impl App {
             .padding(iced::Padding {
                 top: 8.0,
                 right: 12.0,
-                bottom: 6.0,
+                bottom: 2.0,
                 left: 12.0,
             })
             .font(self.editor_font)
@@ -151,14 +151,15 @@ impl App {
         let editor: Element<'_, Message> = if has_more_below(metrics) || self.find_open {
             let mut layers = widget::stack![editor];
             if has_more_below(metrics) {
-                let fade = container(space::horizontal().width(Fill).height(16))
+                let fade = container(space::horizontal().width(Fill).height(8))
                     .width(Fill)
                     .style(move |theme| {
                         let bg = colors.get(theme).background;
                         let gradient =
                             iced::gradient::Linear::new(iced::Radians(std::f32::consts::PI))
                                 .add_stop(0.0, bg.scale_alpha(0.0))
-                                .add_stop(0.55, bg.scale_alpha(0.45))
+                                .add_stop(0.5, bg.scale_alpha(0.45))
+                                .add_stop(0.75, bg)
                                 .add_stop(1.0, bg);
                         container::Style {
                             background: Some(iced::Background::Gradient(gradient.into())),
