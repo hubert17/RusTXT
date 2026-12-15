@@ -14,21 +14,17 @@ Get the packages from [the latest release](https://github.com/hubert17/RusTXT/re
 
 | Platform | Download and installation |
 |---|---|
-| Linux x86_64 | Extract the Linux `.tar.gz` and run `./install.sh`; requires glibc 2.35+ (Ubuntu 22.04+). |
-| Arch / Omarchy | `sudo pacman -U rustxt-*.pkg.tar.zst` |
-| Debian 13+ | `sudo apt install ./rustxt_*_amd64.deb` |
-| Fedora 42+ | `sudo dnf install ./rustxt-*.x86_64.rpm` |
-| Windows x86_64 | Extract the Windows ZIP and run `rustxt.exe`. No installer or Visual C++ redistributable required. |
+| Ubuntu / Linux x86_64 | Extract the Linux `.tar.gz` and run `./install.sh`; requires glibc 2.35+ (Ubuntu 22.04+). |
+| Windows x64 | Extract `x86_64-windows.zip` and run `rustxt.exe`. No installer or Visual C++ redistributable required. |
+| Windows ARM64 | Extract `arm64-windows.zip` and run `rustxt.exe`. No installer or Visual C++ redistributable required. |
 | macOS Apple Silicon | Extract `arm64-macos.zip` and move RusTXT.app to Applications. |
-| macOS Intel | Extract `x86_64-macos.zip` and move RusTXT.app to Applications. |
 
 Verify downloads with the release's `SHA256SUMS`. macOS bundles are ad-hoc signed,
 not Apple-notarized; macOS may require **System Settings → Privacy & Security →
 Open Anyway**. Windows executables are unsigned. Linux file dialogs need an XDG
 desktop portal and a portal backend for your desktop. The tarball also needs the
 libxkbcommon and libxkbcommon-x11, libwayland-client, libX11 and libX11-xcb,
-libXcursor, libXi, and fontconfig runtime libraries; the native Arch, Debian, and
-Fedora packages declare those dependencies so the package manager installs them.
+libXcursor, libXi, and fontconfig runtime libraries.
 See [SECURITY.md](SECURITY.md) for what the app stores on disk.
 
 ![RusTXT Iced editor](docs/screenshots/iced-editor.png)
@@ -145,8 +141,9 @@ runtime is required for the editor itself. The renderer is Iced's CPU-based
 
 Windows uses the MSVC Rust toolchain and Visual Studio C++ build tools. macOS
 uses the Rust toolchain and Xcode command-line tools. CI runs unit tests, renderer
-regressions, and release builds on Linux, Windows, Apple Silicon macOS, and Intel
-macOS. Real-window end-to-end editing, recovery, and hover tests run on Linux.
+regressions, and release builds on Ubuntu Linux, Windows (x64 and ARM64), and
+Apple Silicon macOS. Real-window end-to-end editing, recovery, and hover tests run
+on Linux.
 
 ## Upgrading from 0.4.x
 

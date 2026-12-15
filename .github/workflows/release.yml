@@ -46,118 +46,13 @@ jobs:
             exit 1
           }
 
-  # Every packaging job writes <artifact>.sha256 next to what it built, so the
-  # release job assembles SHA256SUMS from the producers' own hashes and verifies
-  # the downloaded artifacts against them instead of hashing them again.
-  arch:
-    name: Arch package
-    runs-on: ubuntu-latest
-    needs: validate
-    container: archlinux:base-devel
-    env:
-      VERSION: ${{ needs.validate.outputs.version }}
-    steps:
-      - name: Install desktop libraries
-        run: pacman -Syu --noconfirm libxkbcommon libxkbcommon-x11 wayland libx11 libxcursor libxi fontconfig git sudo
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@e2a55d2ffb04f378e9626c28d38b36d230d1e12f # v1
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          cache-on-failure: true
-      - name: Build
-        run: cargo build --release --locked -p rustxt-iced
-      # makepkg refuses to run as root and would rebuild from scratch in its own
-      # cargo home, so build above with the cache and let it only package (-R).
-      # -d: cargo comes from rustup, not pacman, so skip the makedepends check.
-      - name: Package for Arch
-        run: |
-          useradd -m builder
-          chown -R builder .
-          sed -i "s/^pkgver=.*/pkgver=$VERSION/" packaging/arch/PKGBUILD
-          cd packaging/arch
-          sudo -u builder makepkg -Rfd --noconfirm
-      - name: Collect and checksum
-        run: |
-          mkdir -p dist && cp packaging/arch/*.pkg.tar.zst dist/
-          cd dist && for f in *; do sha256sum "$f" > "$f.sha256"; done
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: arch
-          path: dist/*
-
-  deb:
-    name: Debian package
-    runs-on: ubuntu-latest
-    needs: validate
-    container: debian:trixie
-    steps:
-      - name: Install build dependencies
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends build-essential curl ca-certificates pkg-config dpkg-dev git \
-            libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libfontconfig1-dev libx11-dev libx11-xcb1 libxcursor1 libxrandr-dev libxi-dev
-      - uses: dtolnay/rust-toolchain@e2a55d2ffb04f378e9626c28d38b36d230d1e12f # v1
-        with:
-          toolchain: stable
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Cache cargo registry, build output and cargo-deb
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          cache-on-failure: true
-      # Prebuilt binary when one exists, otherwise a source build; either way the
-      # result lands in ~/.cargo/bin and is cached for the next release.
-      - uses: cargo-bins/cargo-binstall@3be4ad2b146f3302f92e5956c54fedbb6ae8cccc # v1.25.3
-      - name: Install cargo-deb
-        run: cargo binstall -y --locked cargo-deb
-      - name: Build .deb
-        run: |
-          cargo deb -p rustxt-iced --locked
-          mkdir -p dist && cp target/debian/*.deb dist/
-          cd dist && for f in *; do sha256sum "$f" > "$f.sha256"; done
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: deb
-          path: dist/*
-
-  rpm:
-    name: Fedora package
-    runs-on: ubuntu-latest
-    needs: validate
-    container: fedora:42
-    steps:
-      - name: Install build dependencies
-        run: dnf install -y gcc pkgconf-pkg-config curl git rpm-build libxkbcommon-devel wayland-devel fontconfig-devel libX11-devel libXrandr-devel libXi-devel
-      - uses: dtolnay/rust-toolchain@e2a55d2ffb04f378e9626c28d38b36d230d1e12f # v1
-        with:
-          toolchain: stable
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Cache cargo registry, build output and cargo-generate-rpm
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          cache-on-failure: true
-      - uses: cargo-bins/cargo-binstall@3be4ad2b146f3302f92e5956c54fedbb6ae8cccc # v1.25.3
-      - name: Install cargo-generate-rpm
-        run: cargo binstall -y --locked cargo-generate-rpm
-      - name: Build .rpm
-        run: |
-          cargo build --release --locked -p rustxt-iced
-          cargo generate-rpm -p crates/rustxt-iced
-          mkdir -p dist && cp target/generate-rpm/*.rpm dist/
-          cd dist && for f in *; do sha256sum "$f" > "$f.sha256"; done
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: rpm
-          path: dist/*
-
   native:
     name: Native ${{ matrix.os }}
     needs: validate
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-15, macos-15-intel, windows-2022]
+        os: [ubuntu-22.04, macos-15, windows-2022, windows-11-arm]
     runs-on: ${{ matrix.os }}
     env:
       VERSION: ${{ needs.validate.outputs.version }}
@@ -229,10 +124,11 @@ jobs:
         shell: pwsh
         run: |
           $version = $env:VERSION
+          $arch = if ($env:RUNNER_ARCH -eq 'ARM64') { 'arm64' } else { 'x86_64' }
           New-Item -ItemType Directory -Force dist/rustxt
           Copy-Item target/release/rustxt-iced.exe dist/rustxt/rustxt.exe
           Copy-Item LICENSE,README.md dist/rustxt/
-          Compress-Archive dist/rustxt/* "dist/rustxt-$version-x86_64-windows.zip"
+          Compress-Archive dist/rustxt/* "dist/rustxt-$version-$arch-windows.zip"
       # Same "<sha256>  <name>" lines sha256sum -c and install.sh read.
       - name: Checksums
         if: runner.os != 'Windows'
@@ -266,42 +162,10 @@ jobs:
             target/iced-e2e
             target/iced-rendering-e2e
 
-  package-smoke:
-    name: Installed package on ${{ matrix.package }}
-    if: always() && !cancelled()
-    needs: [arch, deb, rpm]
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - package: arch
-            image: archlinux:base
-            install: pacman -Syu --noconfirm xorg-server-xvfb xorg-xauth python ttf-dejavu && pacman -U --noconfirm /packages/*.pkg.tar.zst
-          - package: deb
-            image: debian:trixie
-            install: apt-get update && apt-get install -y --no-install-recommends xvfb xauth python3 fonts-dejavu-core /packages/*.deb
-          - package: rpm
-            image: fedora:42
-            install: dnf install -y xorg-x11-server-Xvfb xorg-x11-xauth python3 dejavu-sans-fonts /packages/*.rpm
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ${{ matrix.package }}
-          path: packages
-      - name: Install and start packaged application
-        env:
-          IMAGE: ${{ matrix.image }}
-          INSTALL: ${{ matrix.install }}
-        run: |
-          docker run --init --rm -v "$PWD/packages:/packages:ro" -v "$PWD/tools:/tests:ro" "$IMAGE" \
-            bash -c "$INSTALL && xvfb-run -a python3 /tests/iced-startup-smoke.py /usr/bin/rustxt"
-
   release:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [validate, arch, deb, rpm, native, package-smoke]
+    needs: [validate, native]
     runs-on: ubuntu-latest
     # The only job that writes: the release itself, plus the OIDC token and
     # attestation store for the build provenance.
@@ -317,19 +181,14 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      # SHA256SUMS is the producers' .sha256 files concatenated (PKGBUILD is
-      # generated here, so it is the one entry hashed on this runner), then
-      # every download is verified against it before anything is published.
-      - name: Assemble SHA256SUMS and the AUR recipe
+      # SHA256SUMS is the producers' .sha256 files concatenated, then every
+      # download is verified against it before anything is published.
+      - name: Assemble SHA256SUMS
         run: |
           set -eu
           cd dist
           cat ./*.sha256 | LC_ALL=C sort -k2 > SHA256SUMS
           rm ./*.sha256
-          sha="$(grep " rustxt-$VERSION-x86_64-linux.tar.gz\$" SHA256SUMS | cut -d' ' -f1)"
-          test -n "$sha"
-          sed -e "s/@VERSION@/$VERSION/" -e "s/@SHA256@/$sha/" ../packaging/aur/rustxt-bin/PKGBUILD > PKGBUILD
-          sha256sum PKGBUILD >> SHA256SUMS
           sha256sum -c SHA256SUMS
           ls -la
       - name: Build provenance for every release asset
