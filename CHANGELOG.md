@@ -7,6 +7,22 @@ accompany each GitHub Release live in `docs/releases/<version>.md`.
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-16
+
+### Added
+
+- Native `.txt` (`text/plain` / `public.plain-text`) file associations and **Open With** support across macOS, Linux, and Windows.
+- macOS `CFBundleDocumentTypes` registration in `Info.plist`, native `application:openURLs:` delegate hook for Finder **Open With**, double-clicks, and Dock drops, and `-psn_*` LaunchServices argument filtering.
+- In-app **File associations** section in **Settings**:
+  - **macOS**: queries and sets RusTXT as the default editor for `.txt` via `NSWorkspace` / `UTType` when running from `RusTXT.app`.
+  - **Linux**: checks desktop entry availability and queries/sets the `text/plain` default via `xdg-mime`.
+  - **Windows**: opt-in per-user `HKCU` registry registration (`Register`, `Unregister`, and `Default Apps` shortcut) plus an embedded application icon in `rustxt.exe`.
+- `macos-app` target in `Makefile` for local ad-hoc signed `.app` bundle builds.
+
+### Changed
+
+- Opening a file via **Open With**, double-click, Dock drop, CLI, single-instance forwarding, or **File → Open** replaces a lone blank, untouched `Untitled` tab instead of leaving an extra empty tab behind, and unminimizes and focuses the window.
+
 ## [0.7.0] - 2026-12-15
 
 ### Added
@@ -144,7 +160,8 @@ accompany each GitHub Release live in `docs/releases/<version>.md`.
   configuration are shared with 0.4.x; close the old version before starting
   0.5.0.
 
-[Unreleased]: https://github.com/hubert17/RusTXT/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/hubert17/RusTXT/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/hubert17/RusTXT/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/hubert17/RusTXT/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/tsubaie/RusTXT/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/tsubaie/RusTXT/compare/v0.4.1...v0.5.0

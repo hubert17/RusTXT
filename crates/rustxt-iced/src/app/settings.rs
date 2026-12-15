@@ -2,6 +2,7 @@
 
 use super::{message::Choice, App, Message, CAPTION, UI};
 use crate::{
+    associations::AssociationStatus,
     icons::{icon, Icon},
     platform::bold_font,
 };
@@ -99,6 +100,7 @@ impl App {
                 self.close_menus();
                 self.font_draft = self.config.editor.font.clone();
                 self.custom_themes = config::list_custom_themes(&self.paths);
+                self.association_status = crate::associations::status();
                 self.settings_open = true;
             }
             Message::Wrap(value) => {
@@ -210,6 +212,22 @@ impl App {
                     self.close_menus();
                 }
                 return self.save_settings();
+            }
+            Message::RegisterAssociation => {
+                return crate::associations::register_async().map(Message::AssociationUpdated);
+            }
+            Message::UnregisterAssociation => {
+                let result = crate::associations::unregister();
+                self.report(result);
+                self.association_status = crate::associations::status();
+            }
+            Message::OpenDefaultApps => {
+                let result = crate::associations::open_os_default_apps();
+                self.report(result);
+            }
+            Message::AssociationUpdated(result) => {
+                self.report(result);
+                self.association_status = crate::associations::status();
             }
             _ => unreachable!("not a settings message"),
         }
@@ -469,6 +487,79 @@ impl App {
                 ]
                 .into(),
             );
+        let control_button = |label: &'static str, message: Option<Message>| {
+            button(text(label).size(UI).font(bold_font()))
+                .padding([8, 10])
+                .style(move |theme, status| {
+                    let colors = colors.get(theme);
+                    let mut style = colors.flat(status, true);
+                    if status == button::Status::Active {
+                        style.background = Some(colors.control.into());
+                    }
+                    style
+                })
+                .on_press_maybe(message)
+        };
+        let associations_row = match &self.association_status {
+            AssociationStatus::Default => setting(
+                colors,
+                "Default editor for .txt",
+                "RusTXT is the default editor for plain text (.txt) files".into(),
+                button(text("Default").size(UI).font(bold_font()))
+                    .padding([8, 10])
+                    .style(flat)
+                    .into(),
+            ),
+            AssociationStatus::Available => setting(
+                colors,
+                "Default editor for .txt",
+                "Make RusTXT the default editor for plain text (.txt) files".into(),
+                control_button("Set as default", Some(Message::RegisterAssociation)).into(),
+            ),
+            AssociationStatus::Unavailable(reason) => setting(
+                colors,
+                "Default editor for .txt",
+                reason.clone(),
+                space::horizontal().width(0).into(),
+            ),
+            AssociationStatus::NotRegistered => setting(
+                colors,
+                "Plain text (.txt) integration",
+                "Register RusTXT for this user so it appears in Open With and Default Apps".into(),
+                control_button("Register", Some(Message::RegisterAssociation)).into(),
+            ),
+            AssociationStatus::Registered => setting(
+                colors,
+                "Plain text (.txt) integration",
+                "Registered in Open With and Default Apps for this user".into(),
+                row![
+                    control_button("Default Apps", Some(Message::OpenDefaultApps)),
+                    button(text("Unregister").size(UI).font(bold_font()))
+                        .padding([8, 10])
+                        .style(flat)
+                        .on_press(Message::UnregisterAssociation),
+                ]
+                .spacing(12)
+                .align_y(iced::Center)
+                .into(),
+            ),
+            AssociationStatus::RegisteredElsewhere(path) => setting(
+                colors,
+                "Plain text (.txt) integration",
+                format!("Registered to {path}"),
+                row![
+                    control_button("Register", Some(Message::RegisterAssociation)),
+                    button(text("Unregister").size(UI).font(bold_font()))
+                        .padding([8, 10])
+                        .style(flat)
+                        .on_press(Message::UnregisterAssociation),
+                ]
+                .spacing(12)
+                .align_y(iced::Center)
+                .into(),
+            ),
+        };
+        let associations = settings_group(colors, associations_row.into());
         let contents = column![
             text("Appearance").size(UI).font(bold_font()),
             appearance,
@@ -482,7 +573,10 @@ impl App {
                 .style(move |theme| text::Style {
                     color: Some(colors.get(theme).foreground.scale_alpha(0.55))
                 }),
-            paths
+            paths,
+            space::vertical().height(12),
+            text("File associations").size(UI).font(bold_font()),
+            associations
         ]
         .spacing(12);
         let header = row![

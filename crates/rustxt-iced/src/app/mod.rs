@@ -54,14 +54,18 @@ pub(super) fn clamped_sidebar_width(width: f32, window_width: f32) -> f32 {
     width.clamp(MIN_SIDEBAR_WIDTH, max)
 }
 
+fn parse_cli_paths(args: impl IntoIterator<Item = std::ffi::OsString>) -> Vec<PathBuf> {
+    args.into_iter()
+        .filter(|arg| !arg.to_str().is_some_and(|s| s.starts_with("-psn_")))
+        .map(PathBuf::from)
+        .map(|p| std::path::absolute(&p).unwrap_or(p))
+        .collect()
+}
+
 pub fn run() -> iced::Result {
     crate::fonts::configure(system_font("sans-serif"));
     let paths = Paths::discover();
-    let arguments: Vec<PathBuf> = std::env::args_os()
-        .skip(1)
-        .map(PathBuf::from)
-        .map(|p| std::path::absolute(&p).unwrap_or(p))
-        .collect();
+    let arguments = parse_cli_paths(std::env::args_os().skip(1));
     let instance = match Instance::acquire(&paths.data_dir, &arguments) {
         Ok(Some(instance)) => instance,
         Ok(None) => return Ok(()),
@@ -100,6 +104,7 @@ pub fn run() -> iced::Result {
         fullsize_content_view: decorations,
     };
     let state = RefCell::new(Some(app));
+    crate::macos_open::install();
     iced::application(
         move || {
             (
@@ -191,6 +196,7 @@ pub struct App {
     sidebar_width: f32,
     sidebar_dragging: bool,
     modifiers: keyboard::Modifiers,
+    association_status: crate::associations::AssociationStatus,
 }
 
 impl App {
@@ -291,6 +297,7 @@ impl App {
             sidebar_width,
             sidebar_dragging: false,
             modifiers: keyboard::Modifiers::default(),
+            association_status: crate::associations::initial_status(),
         };
         for path in arguments {
             app.open_path(path);
@@ -357,6 +364,7 @@ impl App {
         let mut subs = vec![
             iced::time::every(period).map(|_| Message::Tick),
             window::events().map(|(_, event)| Message::Window(event)),
+            crate::macos_open::subscription().map(Message::OpenExternal),
             iced::event::listen_with(|event, status, _| {
                 if let Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) = event {
                     return Some(Message::Modifiers(modifiers));
@@ -471,6 +479,7 @@ impl App {
             | Message::New
             | Message::Open
             | Message::Opened(_)
+            | Message::OpenExternal(_)
             | Message::Save(_)
             | Message::SaveAll
             | Message::SaveNext
@@ -517,7 +526,11 @@ impl App {
             | Message::Zoom(_)
             | Message::Titlebar(_)
             | Message::TabPosition(_)
-            | Message::MenuBar(_) => self.update_settings(message),
+            | Message::MenuBar(_)
+            | Message::RegisterAssociation
+            | Message::UnregisterAssociation
+            | Message::OpenDefaultApps
+            | Message::AssociationUpdated(_) => self.update_settings(message),
             Message::ToggleReplace
             | Message::Find(_)
             | Message::Query(_)
@@ -751,5 +764,18 @@ mod tests {
         let _ = app.update(Message::Wrap(true));
         let _ = app.update(Message::ScrollHorizontal(0.5));
         assert_eq!(app.doc().content.scroll_position().2, 0.0);
+    }
+
+    #[test]
+    fn parse_cli_paths_drops_macos_psn_arguments_and_keeps_files() {
+        let args = [
+            std::ffi::OsString::from("-psn_0_123456"),
+            std::ffi::OsString::from("note.txt"),
+            std::ffi::OsString::from("مرحبا.txt"),
+        ];
+        let parsed = parse_cli_paths(args);
+        assert_eq!(parsed.len(), 2);
+        assert!(parsed[0].ends_with("note.txt"));
+        assert!(parsed[1].ends_with("مرحبا.txt"));
     }
 }

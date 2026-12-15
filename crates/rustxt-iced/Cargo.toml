@@ -24,6 +24,18 @@ webbrowser = "1"
 tempfile = "3"
 iced_core = "0.14"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSBundle", "NSError", "NSNotification", "NSOperation", "NSString", "NSURL", "block2"] }
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSWorkspace", "block2"] }
+block2 = "0.6"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_UI_Shell"] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
 # Debian/Ubuntu package (cargo-deb). Paths are relative to this manifest.
 [package.metadata.deb]
 name = "rustxt"

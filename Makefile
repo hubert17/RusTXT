@@ -1,6 +1,6 @@
 # Development gates. Run `make setup` once per clone to install the pre-push
 # hook; from then on every push runs `make check`, the same steps CI runs.
-.PHONY: check fmt-check fmt clippy test e2e goldens goldens-update build run setup
+.PHONY: check fmt-check fmt clippy test e2e goldens goldens-update build run setup macos-app
 
 check: fmt-check clippy test
 
@@ -40,3 +40,17 @@ run:
 setup:
 	git config core.hooksPath .githooks
 	@echo "Pre-push hook installed: every push now runs 'make check'."
+
+macos-app: build
+	rm -rf dist/RusTXT.app target/RusTXT.iconset
+	mkdir -p dist/RusTXT.app/Contents/MacOS dist/RusTXT.app/Contents/Resources target/RusTXT.iconset
+	cp target/release/rustxt-iced dist/RusTXT.app/Contents/MacOS/rustxt
+	cp packaging/macos/Info.plist dist/RusTXT.app/Contents/
+	for size in 16 32 128 256 512; do \
+		sips -z "$$size" "$$size" data/icons/com.tsubaie.rustxt.png --out "target/RusTXT.iconset/icon_$${size}x$${size}.png" >/dev/null; \
+		double=$$((size * 2)); \
+		sips -z "$$double" "$$double" data/icons/com.tsubaie.rustxt.png --out "target/RusTXT.iconset/icon_$${size}x$${size}@2x.png" >/dev/null; \
+	done
+	iconutil -c icns target/RusTXT.iconset -o dist/RusTXT.app/Contents/Resources/RusTXT.icns
+	codesign --force --deep --sign - dist/RusTXT.app
+	codesign --verify --deep --strict dist/RusTXT.app

@@ -155,6 +155,12 @@ impl App {
         self.docs.push(Document::new(state));
         self.active = self.docs.len() - 1;
     }
+    fn is_lone_blank_untitled(&self) -> bool {
+        self.docs.len() == 1
+            && self.docs[0].state.file_path.is_none()
+            && !self.docs[0].state.dirty
+            && self.docs[0].state.content.is_empty()
+    }
     fn open_tab_for(&self, path: &Path) -> Option<usize> {
         self.docs.iter().position(|d| {
             d.state
@@ -170,8 +176,14 @@ impl App {
         }
         match files::read_document(&path.to_string_lossy()) {
             Ok(state) => {
-                self.docs.push(Document::new(state));
-                self.active = self.docs.len() - 1;
+                if self.is_lone_blank_untitled() {
+                    let _ = self.storage.close_document(&self.docs[0].state.id, true);
+                    self.docs[0] = Document::new(state);
+                    self.active = 0;
+                } else {
+                    self.docs.push(Document::new(state));
+                    self.active = self.docs.len() - 1;
+                }
             }
             Err(error) => {
                 let name = path
@@ -186,6 +198,20 @@ impl App {
                 self.report(Err(error));
             }
         }
+    }
+    fn open_external_paths(&mut self, paths: Vec<PathBuf>) -> Task<Message> {
+        for path in paths {
+            self.open_path(path);
+        }
+        let result = self.persist();
+        self.report(result);
+        self.refresh_search();
+        crate::macos_open::activate_app();
+        Task::batch([
+            window::oldest()
+                .and_then(|id| Task::batch([window::minimize(id, false), window::gain_focus(id)])),
+            operation::focus(EDITOR),
+        ])
     }
     fn write(&mut self, id: &str, path: PathBuf) -> Result<(), String> {
         let Some(index) = self.docs.iter().position(|d| d.state.id == id) else {
@@ -296,14 +322,8 @@ impl App {
                 self.last_inbox_poll = Instant::now();
                 match self.instance.receive() {
                     Ok(messages) if !messages.is_empty() => {
-                        for paths in messages {
-                            for path in paths {
-                                self.open_path(path);
-                            }
-                        }
-                        let result = self.persist();
-                        self.report(result);
-                        return window::oldest().and_then(window::gain_focus);
+                        let paths: Vec<PathBuf> = messages.into_iter().flatten().collect();
+                        return self.open_external_paths(paths);
                     }
                     Err(error) => self.error = Some(error),
                     _ => {}
@@ -343,6 +363,7 @@ impl App {
                 self.refresh_search();
                 return operation::focus(EDITOR);
             }
+            Message::OpenExternal(paths) => return self.open_external_paths(paths),
             Message::Save(picker) => {
                 self.close_menus();
                 return self.save(self.active, picker);
@@ -750,6 +771,7 @@ pub(in crate::app) mod tests {
     fn reopening_a_file_already_open_focuses_it_instead_of_duplicating() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = test_app(dir.path());
+        app.doc_mut().replace(0..0, "keep tab");
         let file_path = dir.path().join("note.txt");
         std::fs::write(&file_path, "saved on disk").unwrap();
 
@@ -959,5 +981,62 @@ pub(in crate::app) mod tests {
             ..DocumentState::untitled(std::iter::empty(), LineEnding::Lf)
         };
         assert_eq!(suggested_save_name(&reserved), "Untitled 1");
+    }
+
+    #[test]
+    fn opening_a_file_replaces_lone_blank_untitled_tab_without_recently_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = test_app(dir.path());
+        assert_eq!(app.docs.len(), 1);
+        assert!(app.is_lone_blank_untitled());
+
+        let file_path = dir.path().join("opened.txt");
+        std::fs::write(&file_path, "hello world").unwrap();
+        let _ = app.update(Message::OpenExternal(vec![file_path.clone()]));
+
+        assert_eq!(app.docs.len(), 1);
+        assert_eq!(app.active, 0);
+        assert_eq!(
+            app.doc().state.file_path.as_deref(),
+            Some(file_path.to_string_lossy().as_ref())
+        );
+        assert_eq!(app.doc().state.content, "hello world");
+        assert!(app.closed.is_empty());
+    }
+
+    #[test]
+    fn opening_a_file_keeps_dirty_lone_untitled_and_multi_tab_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = test_app(dir.path());
+        app.doc_mut().replace(0..0, "unsaved note");
+
+        let first = dir.path().join("first.txt");
+        std::fs::write(&first, "one").unwrap();
+        let _ = app.update(Message::OpenExternal(vec![first]));
+
+        assert_eq!(app.docs.len(), 2);
+        assert_eq!(app.active, 1);
+        assert_eq!(app.docs[0].state.content, "unsaved note");
+
+        let mut multi = test_app(&dir.path().join("multi"));
+        let _ = multi.update(Message::New);
+        assert_eq!(multi.docs.len(), 2);
+        let second = dir.path().join("second.txt");
+        std::fs::write(&second, "two").unwrap();
+        let _ = multi.update(Message::OpenExternal(vec![second]));
+        assert_eq!(multi.docs.len(), 3);
+        assert_eq!(multi.active, 2);
+    }
+
+    #[test]
+    fn failed_open_keeps_lone_blank_untitled_tab() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = test_app(dir.path());
+        let missing = dir.path().join("missing.txt");
+        let _ = app.update(Message::OpenExternal(vec![missing]));
+
+        assert_eq!(app.docs.len(), 1);
+        assert!(app.is_lone_blank_untitled());
+        assert!(app.error.is_some());
     }
 }
