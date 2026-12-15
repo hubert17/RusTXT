@@ -15,6 +15,9 @@ pub enum Menu {
 #[derive(Debug, Clone)]
 pub enum Message {
     Action(text_editor::Action),
+    ScrollVertical(f32),
+    ScrollHorizontal(f32),
+    ScrollHorizontalBy(f32),
     Modifiers(keyboard::Modifiers),
     Tick,
     New,

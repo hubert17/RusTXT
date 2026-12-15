@@ -439,8 +439,10 @@ def editor_region(app, shot):
     assert bottom > 0.7 * height, f'Editor bottom edge {bottom} not plausible for a {height} px window'
     row = Image.load(shot, crop=(0, height // 2, width, 1))
     left = next(x for x in range(width) if row.pixel(x, 0) == background)
+    right = next(x for x in range(width - 1, -1, -1) if row.pixel(x, 0) == background)
     assert 0 <= left < 0.5 * width, f'Editor left edge {left} not plausible for a {width} px window'
-    return (left, top, width - left, bottom - top + 1), background
+    assert right > 0.7 * width, f'Editor right edge {right} not plausible for a {width} px window'
+    return (left, top, right - left + 1, bottom - top + 1), background
 
 
 CARET_NOISE = 0.0005

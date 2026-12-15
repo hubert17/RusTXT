@@ -104,6 +104,11 @@ impl App {
             Message::Wrap(value) => {
                 self.close_menus();
                 self.config.editor.word_wrap = value;
+                if value {
+                    for doc in &mut self.docs {
+                        doc.reset_horizontal_scroll();
+                    }
+                }
                 return self.save_settings();
             }
             Message::Status(value) => {

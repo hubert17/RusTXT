@@ -1,5 +1,5 @@
 //! Editor state and compact undo records, independent of the window widgets.
-use iced::widget::text_editor::{Action, Content, Cursor, Edit, Motion, Position};
+use iced::widget::text_editor::{Action, Content, Cursor, Edit, Motion, Position, ScrollMetrics};
 use rustxt_core::{files, storage::DocumentState};
 use serde::{Deserialize, Serialize};
 use std::{ops::Range, sync::Arc};
@@ -217,6 +217,34 @@ impl Document {
         if let Some((line, vertical, horizontal)) = self.restore_scroll.take() {
             self.content.set_scroll_position(line, vertical, horizontal);
         }
+    }
+
+    pub fn scroll_metrics(&self) -> ScrollMetrics {
+        self.content.scroll_metrics()
+    }
+
+    pub fn scroll_to_vertical_fraction(&mut self, fraction: f32) {
+        self.restore_scroll = None;
+        self.view_dirty = true;
+        self.content.scroll_to_vertical_fraction(fraction);
+    }
+
+    pub fn scroll_to_horizontal_fraction(&mut self, fraction: f32) {
+        self.restore_scroll = None;
+        self.view_dirty = true;
+        self.content.scroll_to_horizontal_fraction(fraction);
+    }
+
+    pub fn scroll_horizontal_by(&mut self, delta_px: f32) {
+        self.restore_scroll = None;
+        self.view_dirty = true;
+        self.content.scroll_horizontal_by(delta_px);
+    }
+
+    pub fn reset_horizontal_scroll(&mut self) {
+        self.restore_scroll = None;
+        self.view_dirty = true;
+        self.content.reset_horizontal_scroll();
     }
 
     pub fn char_count(&self) -> usize {
@@ -892,5 +920,22 @@ mod regression_tests {
         });
         changed.restore_history(&storage).unwrap();
         assert!(!changed.can_undo());
+    }
+
+    #[test]
+    fn vertical_and_horizontal_scroll_metrics_and_reset() {
+        let long_line = "x".repeat(400);
+        let text = format!("{long_line}\n{}", "line\n".repeat(120));
+
+        let mut doc = Document::new(DocumentState::untitled(std::iter::empty(), LineEnding::Lf));
+        doc.replace(0..0, &text);
+        let metrics = doc.scroll_metrics();
+        assert!(metrics.total_lines >= 120.0);
+
+        doc.scroll_to_vertical_fraction(0.5);
+        assert!(doc.content.scroll_position().0 > 0);
+        assert!(doc.view_dirty);
+        doc.reset_horizontal_scroll();
+        assert_eq!(doc.content.scroll_position().2, 0.0);
     }
 }

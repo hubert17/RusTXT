@@ -492,6 +492,9 @@ impl App {
             | Message::Window(_) => self.update_documents(message),
             Message::Modifiers(_)
             | Message::Action(_)
+            | Message::ScrollVertical(_)
+            | Message::ScrollHorizontal(_)
+            | Message::ScrollHorizontalBy(_)
             | Message::Undo(_)
             | Message::Copy(_)
             | Message::Paste
@@ -706,5 +709,47 @@ mod tests {
 
         app.doc_mut().replace(0..0, "edit ");
         assert_eq!(app.title(), "RusTXT — *readme.md");
+    }
+
+    #[test]
+    fn horizontal_scroll_ignored_when_word_wrap_enabled() {
+        use iced_graphics::core::text::editor::Editor as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = crate::app::documents::tests::test_app(dir.path());
+        app.doc_mut().replace(0..0, &"w".repeat(400));
+
+        // Simulate laid-out editor bounds of 200x200 with Wrap::None vs Wrap::WordOrGlyph.
+        let mut editor = iced_graphics::text::Editor::with_text(&"w".repeat(400));
+        let mut hl = iced::advanced::text::highlighter::PlainText;
+        editor.update(
+            iced::Size::new(200.0, 200.0),
+            iced::Font::MONOSPACE,
+            iced::Pixels(14.0),
+            iced::widget::text::LineHeight::default(),
+            iced::widget::text::Wrapping::None,
+            &mut hl,
+        );
+        let (_, _, _, sx, vw, cw) = editor.scroll_metrics();
+        assert_eq!(sx, 0.0);
+        assert_eq!(vw, 200.0);
+        assert!(cw > 200.0);
+
+        editor.scroll_horizontal_by(50.0);
+        assert!(editor.scroll_position().2 > 0.0);
+
+        editor.update(
+            iced::Size::new(200.0, 200.0),
+            iced::Font::MONOSPACE,
+            iced::Pixels(14.0),
+            iced::widget::text::LineHeight::default(),
+            iced::widget::text::Wrapping::WordOrGlyph,
+            &mut hl,
+        );
+        assert_eq!(editor.scroll_position().2, 0.0);
+
+        let _ = app.update(Message::Wrap(true));
+        let _ = app.update(Message::ScrollHorizontal(0.5));
+        assert_eq!(app.doc().content.scroll_position().2, 0.0);
     }
 }

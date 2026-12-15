@@ -5,6 +5,7 @@ use crate::{
     document,
     icons::{icon, icon_soft, Icon},
     platform::bold_font,
+    scrollbar,
 };
 use iced::{
     widget::{
@@ -125,6 +126,7 @@ impl App {
                 text::Wrapping::None
             })
             .on_action(Message::Action)
+            .on_horizontal_scroll(Message::ScrollHorizontalBy)
             .style(move |theme, status| {
                 let colors = colors.get(theme);
                 let mut style = text_editor::default(theme, status);
@@ -150,6 +152,42 @@ impl App {
             .into()
         } else {
             editor.into()
+        };
+        let metrics = doc.scroll_metrics();
+        let v_scrollbar = scrollbar::EditorScrollbar::new(
+            scrollbar::Axis::Vertical,
+            metrics.scroll_lines,
+            metrics.visible_lines,
+            metrics.total_lines,
+            colors,
+            Message::ScrollVertical,
+            |lines| {
+                Message::Action(text_editor::Action::Scroll {
+                    lines: lines as i32,
+                })
+            },
+        );
+        let editor_with_v = row![editor, v_scrollbar].width(Fill).height(Fill);
+        let editor: Element<'_, Message> = if self.config.editor.word_wrap {
+            editor_with_v.into()
+        } else {
+            let h_scrollbar = scrollbar::EditorScrollbar::new(
+                scrollbar::Axis::Horizontal,
+                metrics.scroll_x,
+                metrics.viewport_width,
+                metrics.content_width,
+                colors,
+                Message::ScrollHorizontal,
+                Message::ScrollHorizontalBy,
+            );
+            let corner = container(space::horizontal())
+                .width(scrollbar::TRACK_THICKNESS)
+                .height(scrollbar::TRACK_THICKNESS)
+                .style(move |theme| scrollbar::corner_style(colors.get(theme)));
+            column![editor_with_v, row![h_scrollbar, corner].width(Fill)]
+                .width(Fill)
+                .height(Fill)
+                .into()
         };
         let separator = || {
             container(space::horizontal().height(1))

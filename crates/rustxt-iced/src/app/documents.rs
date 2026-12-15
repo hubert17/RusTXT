@@ -20,6 +20,164 @@ const INBOX_INTERVAL: Duration = Duration::from_secs(1);
 /// Settle time before a burst of zoom notches or resize events hits disk.
 const DEBOUNCE: Duration = Duration::from_millis(400);
 const PRINT_MAX_AGE: Duration = Duration::from_secs(60 * 60);
+const SAVE_NAME_MAX_CHARS: usize = 32;
+
+fn is_windows_reserved_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or("").to_ascii_uppercase();
+    matches!(
+        stem.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+pub(super) fn suggested_save_name(state: &DocumentState) -> String {
+    if state.file_path.is_some() {
+        return state.title.clone();
+    }
+    let sanitized: String = state
+        .display_title()
+        .chars()
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+
+    let mut out = String::new();
+    let mut out_chars = 0usize;
+    for word in sanitized.split_whitespace() {
+        let word_chars = word.chars().count();
+        if out.is_empty() {
+            if word_chars > SAVE_NAME_MAX_CHARS {
+                out = word.chars().take(SAVE_NAME_MAX_CHARS).collect();
+            } else {
+                out.push_str(word);
+            }
+            out_chars = out.chars().count();
+        } else if out_chars + 1 + word_chars <= SAVE_NAME_MAX_CHARS {
+            out.push(' ');
+            out.push_str(word);
+            out_chars += 1 + word_chars;
+        } else {
+            break;
+        }
+    }
+
+    let trimmed = out
+        .trim_start_matches(|c: char| c == '.' || c.is_whitespace())
+        .trim_end_matches(|c: char| {
+            c == '.' || c.is_whitespace() || matches!(c, ',' | ';' | '-' | '\u{2013}' | '\u{2014}')
+        });
+
+    if trimmed.is_empty() || is_windows_reserved_name(trimmed) {
+        state.title.clone()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn is_windows_reserved_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or("").to_ascii_uppercase();
+    matches!(
+        stem.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+pub(super) fn suggested_save_name(state: &DocumentState) -> String {
+    if state.file_path.is_some() {
+        return state.title.clone();
+    }
+    let sanitized: String = state
+        .display_title()
+        .chars()
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control()
+            {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+
+    let mut out = String::new();
+    let mut out_chars = 0usize;
+    for word in sanitized.split_whitespace() {
+        let word_chars = word.chars().count();
+        if out.is_empty() {
+            if word_chars > SAVE_NAME_MAX_CHARS {
+                out = word.chars().take(SAVE_NAME_MAX_CHARS).collect();
+            } else {
+                out.push_str(word);
+            }
+            out_chars = out.chars().count();
+        } else if out_chars + 1 + word_chars <= SAVE_NAME_MAX_CHARS {
+            out.push(' ');
+            out.push_str(word);
+            out_chars += 1 + word_chars;
+        } else {
+            break;
+        }
+    }
+
+    let trimmed = out
+        .trim_start_matches(|c: char| c == '.' || c.is_whitespace())
+        .trim_end_matches(|c: char| {
+            c == '.' || c.is_whitespace() || matches!(c, ',' | ';' | '-' | '\u{2013}' | '\u{2014}')
+        });
+
+    if trimmed.is_empty() || is_windows_reserved_name(trimmed) {
+        state.title.clone()
+    } else {
+        trimmed.to_string()
+    }
+}
 
 impl App {
     pub(super) fn persist(&mut self) -> Result<(), String> {
@@ -145,7 +303,7 @@ impl App {
                 return Task::none();
             }
         }
-        let name = doc.state.title.clone();
+        let name = suggested_save_name(&doc.state);
         window::oldest().and_then(move |window_id| {
             let id = id.clone();
             let name = name.clone();
@@ -492,10 +650,29 @@ impl App {
                         return self.update(Message::ZoomBy(-lines.signum() * 10));
                     }
                 }
+                if self.modifiers.shift() && !self.config.editor.word_wrap {
+                    if let text_editor::Action::Scroll { lines } = action {
+                        self.doc_mut().scroll_horizontal_by(lines as f32 * 24.0);
+                        return Task::none();
+                    }
+                }
                 let edits = action.is_edit();
                 self.doc_mut().action(action);
                 if edits {
                     self.refresh_search();
+                }
+            }
+            Message::ScrollVertical(fraction) => {
+                self.doc_mut().scroll_to_vertical_fraction(fraction);
+            }
+            Message::ScrollHorizontal(fraction) => {
+                if !self.config.editor.word_wrap {
+                    self.doc_mut().scroll_to_horizontal_fraction(fraction);
+                }
+            }
+            Message::ScrollHorizontalBy(delta_px) => {
+                if !self.config.editor.word_wrap {
+                    self.doc_mut().scroll_horizontal_by(delta_px);
                 }
             }
             Message::Undo(redo) => {
@@ -798,5 +975,128 @@ pub(in crate::app) mod tests {
 
         let _ = restored.update(Message::SidebarResizeReset);
         assert_eq!(restored.sidebar_width, crate::app::DEFAULT_SIDEBAR_WIDTH);
+    }
+
+    #[test]
+    fn suggested_save_name_truncates_by_word_and_sanitizes() {
+        // Saved files preserve their filename including extension.
+        let saved = DocumentState {
+            file_path: Some("/tmp/notes.md".into()),
+            title: "notes.md".into(),
+            content: "Different first line".into(),
+            ..DocumentState::untitled(std::iter::empty(), LineEnding::Lf)
+        };
+        assert_eq!(suggested_save_name(&saved), "notes.md");
+
+        // Empty untitled note falls back to Untitled N.
+        let empty = DocumentState::untitled(std::iter::empty(), LineEnding::Lf);
+        assert_eq!(suggested_save_name(&empty), "Untitled 1");
+
+        // Short first line stays intact.
+        let short = DocumentState {
+            content: "Shopping list".into(),
+            ..DocumentState::untitled(std::iter::empty(), LineEnding::Lf)
+        };
+        assert_eq!(suggested_save_name(&short), "Shopping list");
+
+        // Long first line strips illegal chars, truncates cleanly by word, and has no ellipsis.
+        let long = DocumentState {
+            content: "MYMP \u{2013} Especially for You : OPM, 2000s, slow".into(),
+            ..DocumentState::untitled(std::iter::empty(), LineEnding::Lf)
+        };
+        let suggested = suggested_save_name(&long);
+        assert_eq!(suggested, "MYMP \u{2013} Especially for You OPM");
+        assert!(!suggested.contains("..."));
+        assert!(!suggested.contains('\u{2026}'));
+        assert!(suggested.chars().count() <= SAVE_NAME_MAX_CHARS);
+
+        // Single overlong word truncates at max length without ellipsis.
+        let single_long = DocumentState {
+            content: "a".repeat(50),
+            ..DocumentState::untitled(std::iter::empty(), LineEnding::Lf)
+        };
+        assert_eq!(
+            suggested_save_name(&single_long),
+            "a".repeat(SAVE_NAME_MAX_CHARS)
+        );
+
+        // Illegal-only / leading-dot-only / reserved names fall back safely.
+        let illegal_only = DocumentState {
+            content: ":*?\"<>|/. ".into(),
+            ..DocumentState::untitled(std::iter::empty(), LineEnding::Lf)
+        };
+        assert_eq!(suggested_save_name(&illegal_only), "Untitled 1");
+
+        let leading_dot = DocumentState {
+            content: "...secret plan".into(),
+            ..DocumentState::untitled(std::iter::empty(), LineEnding::Lf)
+        };
+        assert_eq!(suggested_save_name(&leading_dot), "secret plan");
+
+        let reserved = DocumentState {
+            content: "CON".into(),
+            ..DocumentState::untitled(std::iter::empty(), LineEnding::Lf)
+        };
+        assert_eq!(suggested_save_name(&reserved), "Untitled 1");
+    }
+
+    #[test]
+    fn suggested_save_name_truncates_by_word_and_sanitizes() {
+        // Saved files preserve their filename including extension.
+        let saved = DocumentState {
+            file_path: Some("/tmp/notes.md".into()),
+            title: "notes.md".into(),
+            content: "Different first line".into(),
+            ..DocumentState::untitled(std::iter::empty(), LineEnding::Lf)
+        };
+        assert_eq!(suggested_save_name(&saved), "notes.md");
+
+        // Empty untitled note falls back to Untitled N.
+        let empty = DocumentState::untitled(std::iter::empty(), LineEnding::Lf);
+        assert_eq!(suggested_save_name(&empty), "Untitled 1");
+
+        // Short first line stays intact.
+        let short = DocumentState {
+            content: "Shopping list".into(),
+            ..DocumentState::untitled(std::iter::empty(), LineEnding::Lf)
+        };
+        assert_eq!(suggested_save_name(&short), "Shopping list");
+
+        // Long first line strips illegal chars, truncates cleanly by word, and has no ellipsis.
+        let long = DocumentState {
+            content: "MYMP \u{2013} Especially for You : OPM, 2000s, slow".into(),
+            ..DocumentState::untitled(std::iter::empty(), LineEnding::Lf)
+        };
+        let suggested = suggested_save_name(&long);
+        assert_eq!(suggested, "MYMP \u{2013} Especially for You OPM");
+        assert!(!suggested.contains("..."));
+        assert!(!suggested.contains('\u{2026}'));
+        assert!(suggested.chars().count() <= SAVE_NAME_MAX_CHARS);
+
+        // Single overlong word truncates at max length without ellipsis.
+        let single_long = DocumentState {
+            content: "a".repeat(50),
+            ..DocumentState::untitled(std::iter::empty(), LineEnding::Lf)
+        };
+        assert_eq!(suggested_save_name(&single_long), "a".repeat(SAVE_NAME_MAX_CHARS));
+
+        // Illegal-only / leading-dot-only / reserved names fall back safely.
+        let illegal_only = DocumentState {
+            content: ":*?\"<>|/. ".into(),
+            ..DocumentState::untitled(std::iter::empty(), LineEnding::Lf)
+        };
+        assert_eq!(suggested_save_name(&illegal_only), "Untitled 1");
+
+        let leading_dot = DocumentState {
+            content: "...secret plan".into(),
+            ..DocumentState::untitled(std::iter::empty(), LineEnding::Lf)
+        };
+        assert_eq!(suggested_save_name(&leading_dot), "secret plan");
+
+        let reserved = DocumentState {
+            content: "CON".into(),
+            ..DocumentState::untitled(std::iter::empty(), LineEnding::Lf)
+        };
+        assert_eq!(suggested_save_name(&reserved), "Untitled 1");
     }
 }

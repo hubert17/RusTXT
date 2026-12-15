@@ -6,6 +6,7 @@ mod fonts;
 mod icons;
 mod instance;
 mod platform;
+mod scrollbar;
 mod search;
 mod style;
 

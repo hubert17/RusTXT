@@ -190,7 +190,7 @@ fn draw(
     clip_mask: Option<&tiny_skia::Mask>,
     transformation: Transformation,
 ) {
-    let position = position * transformation;
+    let position = Point::new(position.x - buffer.scroll().horizontal, position.y) * transformation;
 
     let mut swash = cosmic_text::SwashCache::new();
 

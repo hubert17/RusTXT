@@ -114,6 +114,8 @@ jobs:
           mkdir -p target/RusTXT.iconset
           for size in 16 32 128 256 512; do
             sips -z "$size" "$size" data/icons/com.tsubaie.rustxt.png --out "target/RusTXT.iconset/icon_${size}x${size}.png"
+            double=$((size * 2))
+            sips -z "$double" "$double" data/icons/com.tsubaie.rustxt.png --out "target/RusTXT.iconset/icon_${size}x${size}@2x.png"
           done
           iconutil -c icns target/RusTXT.iconset -o dist/RusTXT.app/Contents/Resources/RusTXT.icns
           codesign --force --deep --sign - dist/RusTXT.app

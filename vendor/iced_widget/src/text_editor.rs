@@ -122,6 +122,7 @@ pub struct TextEditor<
     class: Theme::Class<'a>,
     key_binding: Option<Box<dyn Fn(KeyPress) -> Option<Binding<Message>> + 'a>>,
     on_edit: Option<Box<dyn Fn(Action) -> Message + 'a>>,
+    on_horizontal_scroll: Option<Box<dyn Fn(f32) -> Message + 'a>>,
     highlighter_settings: Highlighter::Settings,
     highlighter_format: fn(
         &Highlighter::Highlight,
@@ -154,6 +155,7 @@ where
             class: <Theme as Catalog>::default(),
             key_binding: None,
             on_edit: None,
+            on_horizontal_scroll: None,
             highlighter_settings: (),
             highlighter_format: |_highlight, _theme| {
                 highlighter::Format::default()
@@ -218,6 +220,15 @@ where
         on_edit: impl Fn(Action) -> Message + 'a,
     ) -> Self {
         self.on_edit = Some(Box::new(on_edit));
+        self
+    }
+
+    /// Sets the message produced on horizontal wheel or trackpad scrolling.
+    pub fn on_horizontal_scroll(
+        mut self,
+        on_horizontal_scroll: impl Fn(f32) -> Message + 'a,
+    ) -> Self {
+        self.on_horizontal_scroll = Some(Box::new(on_horizontal_scroll));
         self
     }
 
@@ -301,6 +312,7 @@ where
             class: self.class,
             key_binding: self.key_binding,
             on_edit: self.on_edit,
+            on_horizontal_scroll: self.on_horizontal_scroll,
             highlighter_settings: settings,
             highlighter_format: to_format,
             last_status: self.last_status,
@@ -392,6 +404,23 @@ where
     editor: R::Editor,
 }
 
+/// Scroll metrics reported by [`Content::scroll_metrics`].
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ScrollMetrics {
+    /// Current vertical scroll offset in visual lines.
+    pub scroll_lines: f32,
+    /// Total visual lines in the document (estimated for unshaped lines).
+    pub total_lines: f32,
+    /// Number of lines that fit in the viewport height.
+    pub visible_lines: f32,
+    /// Current horizontal scroll offset in pixels.
+    pub scroll_x: f32,
+    /// Viewport width in pixels.
+    pub viewport_width: f32,
+    /// Maximum shaped content width in pixels.
+    pub content_width: f32,
+}
+
 impl Content<crate::Renderer> {
     /// Returns the logical line and pixel offsets of the viewport.
     pub fn scroll_position(&self) -> (usize, f32, f32) {
@@ -401,6 +430,46 @@ impl Content<crate::Renderer> {
     /// Restores the viewport after layout.
     pub fn set_scroll_position(&mut self, line: usize, vertical: f32, horizontal: f32) {
         self.0.get_mut().editor.set_scroll_position(line, vertical, horizontal);
+    }
+
+    /// Returns vertical line and horizontal pixel scroll metrics without forcing full-file layout.
+    pub fn scroll_metrics(&self) -> ScrollMetrics {
+        let (scroll_lines, total_lines, visible_lines, scroll_x, viewport_width, content_width) =
+            self.0.borrow().editor.scroll_metrics();
+        ScrollMetrics {
+            scroll_lines,
+            total_lines,
+            visible_lines,
+            scroll_x,
+            viewport_width,
+            content_width,
+        }
+    }
+
+    /// Scrolls vertically to a normalized `0.0..=1.0` position.
+    pub fn scroll_to_vertical_fraction(&mut self, fraction: f32) {
+        self.0
+            .get_mut()
+            .editor
+            .scroll_to_vertical_fraction(fraction);
+    }
+
+    /// Scrolls horizontally to a normalized `0.0..=1.0` position.
+    pub fn scroll_to_horizontal_fraction(&mut self, fraction: f32) {
+        self.0
+            .get_mut()
+            .editor
+            .scroll_to_horizontal_fraction(fraction);
+    }
+
+    /// Scrolls horizontally by `delta_px`.
+    pub fn scroll_horizontal_by(&mut self, delta_px: f32) {
+        self.0.get_mut().editor.scroll_horizontal_by(delta_px);
+    }
+
+    /// Resets any horizontal scroll offset back to `0.0`.
+    pub fn reset_horizontal_scroll(&mut self) {
+        self.0.get_mut().editor.reset_horizontal_scroll();
     }
 }
 
@@ -773,20 +842,29 @@ where
                 Update::Release => {
                     state.drag_click = None;
                 }
-                Update::Scroll(lines) => {
-                    let bounds = self.content.0.borrow().editor.bounds();
-
-                    if bounds.height >= i32::MAX as f32 {
-                        return;
+                Update::Scroll { lines, horizontal } => {
+                    if horizontal.abs() > 0.0
+                        && let Some(on_h) = self.on_horizontal_scroll.as_ref()
+                    {
+                        shell.publish(on_h(horizontal));
+                        shell.capture_event();
                     }
 
-                    let lines = lines + state.partial_scroll;
-                    state.partial_scroll = lines.fract();
+                    if lines.abs() > 0.0 {
+                        let bounds = self.content.0.borrow().editor.bounds();
 
-                    shell.publish(on_edit(Action::Scroll {
-                        lines: lines as i32,
-                    }));
-                    shell.capture_event();
+                        if bounds.height >= i32::MAX as f32 {
+                            return;
+                        }
+
+                        let lines = lines + state.partial_scroll;
+                        state.partial_scroll = lines.fract();
+
+                        shell.publish(on_edit(Action::Scroll {
+                            lines: lines as i32,
+                        }));
+                        shell.capture_event();
+                    }
                 }
                 Update::InputMethod(update) => match update {
                     Ime::Toggle(is_open) => {
@@ -1270,7 +1348,10 @@ enum Update<Message> {
     Click(mouse::Click),
     Drag(Point),
     Release,
-    Scroll(f32),
+    Scroll {
+        lines: f32,
+        horizontal: f32,
+    },
     InputMethod(Ime),
     Binding(Binding<Message>),
 }
@@ -1330,16 +1411,18 @@ impl<Message> Update<Message> {
                 mouse::Event::WheelScrolled { delta }
                     if cursor.is_over(bounds) =>
                 {
-                    Some(Update::Scroll(match delta {
-                        mouse::ScrollDelta::Lines { y, .. } => {
+                    let (lines, horizontal) = match delta {
+                        mouse::ScrollDelta::Lines { x, y } => (
                             if y.abs() > 0.0 {
                                 y.signum() * -(y.abs() * 4.0).max(1.0)
                             } else {
                                 0.0
-                            }
-                        }
-                        mouse::ScrollDelta::Pixels { y, .. } => -y / 4.0,
-                    }))
+                            },
+                            -x * 32.0,
+                        ),
+                        mouse::ScrollDelta::Pixels { x, y } => (-y / 4.0, -x),
+                    };
+                    Some(Update::Scroll { lines, horizontal })
                 }
                 _ => None,
             },
