@@ -200,6 +200,7 @@ impl App {
                 }
             }
             Message::TabPosition(value) => {
+                self.tab_dragging = false;
                 self.config.window.tab_position = match value.as_str() {
                     "left" => config::TabPosition::Left,
                     _ => config::TabPosition::Top,

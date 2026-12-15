@@ -7,6 +7,15 @@ accompany each GitHub Release live in `docs/releases/<version>.md`.
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-16
+
+### Added
+
+- Draggable tab reordering for both **Top** (horizontal) and **Left** (vertical) tab bars:
+  - Live gliding drag follows the pointer along the tab strip while neighboring tabs smoothly slide into place and settle on release.
+  - Pressing an inactive tab activates it immediately and detaches into a drag after moving past a small threshold, leaving close button clicks and middle-click close unaffected.
+  - Forgiving axis-locked dragging with `Esc` or window unfocus cancelling back to the original order, edge auto-scrolling when the tab strip overflows, and SQLite session persistence of the reordered tabs.
+
 ## [0.7.1] - 2026-12-16
 
 ### Added
@@ -160,7 +169,8 @@ accompany each GitHub Release live in `docs/releases/<version>.md`.
   configuration are shared with 0.4.x; close the old version before starting
   0.5.0.
 
-[Unreleased]: https://github.com/hubert17/RusTXT/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/hubert17/RusTXT/compare/v0.7.2...HEAD
+[0.7.2]: https://github.com/hubert17/RusTXT/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/hubert17/RusTXT/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/hubert17/RusTXT/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/tsubaie/RusTXT/compare/v0.5.0...v0.6.0

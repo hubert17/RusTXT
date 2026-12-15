@@ -6,6 +6,7 @@ use crate::{
     icons::{icon, icon_soft, Icon},
     platform::bold_font,
     scrollbar,
+    tab_strip::{self, TabStrip},
 };
 use iced::{
     widget::{
@@ -34,6 +35,10 @@ impl App {
     pub(super) fn update_dialogs(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Dismiss => {
+                if self.tab_dragging {
+                    self.tab_dragging = false;
+                    return Task::none();
+                }
                 if self.font_picker {
                     self.font_picker = false;
                     self.font_draft = self.config.editor.font.clone();
@@ -230,18 +235,35 @@ impl App {
         };
         let mut body = match self.config.window.tab_position {
             TabPosition::Top => {
-                let tabs = (0..self.docs.len()).fold(row![].spacing(4), |tabs, index| {
-                    tabs.push(self.tab_item(
-                        index,
-                        14.0,
-                        14.0,
-                        23,
-                        iced::Center.into(),
-                        iced::Length::Fixed(216.0),
-                    ))
-                });
+                let tabs = (0..self.docs.len()).fold(
+                    TabStrip::new(
+                        tab_strip::Axis::Horizontal,
+                        colors,
+                        Message::Select,
+                        Message::ReorderTab,
+                        Message::TabDragActive,
+                        Message::TabScrollBy,
+                    )
+                    .spacing(4.0),
+                    |tabs, index| {
+                        tabs.push(
+                            self.docs[index].state.id.clone(),
+                            index,
+                            index == self.active,
+                            self.tab_item(
+                                index,
+                                14.0,
+                                14.0,
+                                23,
+                                iced::Center.into(),
+                                iced::Length::Fixed(216.0),
+                            ),
+                        )
+                    },
+                );
                 let mut bar_row = row![
                     scrollable(tabs)
+                        .id(super::TOP_TABS_SCROLL)
                         .direction(scrollable::Direction::Horizontal(
                             scrollable::Scrollbar::new().width(2).scroller_width(2)
                         ))
@@ -364,13 +386,28 @@ impl App {
                     .padding([6, 6])
                     .width(Fill);
                 let max_chars = sidebar_max_chars(sidebar_width);
-                let tab_list =
-                    (0..self.docs.len())
-                        .rev()
-                        .fold(column![].spacing(4), |tabs, index| {
-                            tabs.push(self.tab_item(index, 14.0, 8.0, max_chars, iced::Left, Fill))
-                        });
-                let list = scrollable(container(tab_list).padding([6, 6]))
+                let tab_list = (0..self.docs.len()).rev().fold(
+                    TabStrip::new(
+                        tab_strip::Axis::Vertical,
+                        colors,
+                        Message::Select,
+                        Message::ReorderTab,
+                        Message::TabDragActive,
+                        Message::TabScrollBy,
+                    )
+                    .spacing(4.0)
+                    .padding([6, 6]),
+                    |tabs, index| {
+                        tabs.push(
+                            self.docs[index].state.id.clone(),
+                            index,
+                            index == self.active,
+                            self.tab_item(index, 14.0, 8.0, max_chars, iced::Left, Fill),
+                        )
+                    },
+                );
+                let list = scrollable(tab_list)
+                    .id(super::LEFT_TABS_SCROLL)
                     .direction(scrollable::Direction::Vertical(
                         scrollable::Scrollbar::new().width(2).scroller_width(2),
                     ))
@@ -757,7 +794,7 @@ impl App {
         } else {
             super::truncate_label(label, 60)
         };
-        let base = button(
+        let base = container(
             row![
                 dot,
                 text(title)
@@ -774,8 +811,10 @@ impl App {
         .padding([0, 10])
         .width(width)
         .height(34)
-        .on_press(Message::Select(index))
-        .style(move |theme, status| colors.get(theme).flat(status, selected));
+        .style(move |theme| container::Style {
+            text_color: Some(colors.get(theme).foreground),
+            ..Default::default()
+        });
         let close = container(
             button(container(icon(Icon::Close)).center(Fill))
                 .width(24)

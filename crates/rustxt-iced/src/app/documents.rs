@@ -155,6 +155,20 @@ impl App {
         self.docs.push(Document::new(state));
         self.active = self.docs.len() - 1;
     }
+    pub(super) fn reorder_tab(&mut self, from: usize, to: usize) {
+        if from == to || from >= self.docs.len() || to >= self.docs.len() {
+            return;
+        }
+        let doc = self.docs.remove(from);
+        self.docs.insert(to, doc);
+        if self.active == from {
+            self.active = to;
+        } else if from < self.active && self.active <= to {
+            self.active -= 1;
+        } else if to <= self.active && self.active < from {
+            self.active += 1;
+        }
+    }
     fn is_lone_blank_untitled(&self) -> bool {
         self.docs.len() == 1
             && self.docs[0].state.file_path.is_none()
@@ -418,6 +432,28 @@ impl App {
                 self.report(result);
                 return operation::focus(EDITOR);
             }
+            Message::ReorderTab(from, to) => {
+                self.reorder_tab(from, to);
+                let result = self.persist();
+                self.report(result);
+                return operation::focus(EDITOR);
+            }
+            Message::TabDragActive(active) => {
+                self.tab_dragging = active;
+            }
+            Message::TabScrollBy(delta) => {
+                let (id, offset) = match self.config.window.tab_position {
+                    config::TabPosition::Top => (
+                        super::TOP_TABS_SCROLL,
+                        operation::AbsoluteOffset { x: delta, y: 0.0 },
+                    ),
+                    config::TabPosition::Left => (
+                        super::LEFT_TABS_SCROLL,
+                        operation::AbsoluteOffset { x: 0.0, y: delta },
+                    ),
+                };
+                return operation::scroll_by(id, offset);
+            }
             Message::Close(index) => {
                 if index >= self.docs.len() {
                     return Task::none();
@@ -571,7 +607,10 @@ impl App {
                 self.window_size = size;
                 self.layout_dirty = Some(Instant::now());
             }
-            Message::Window(window::Event::Unfocused) => self.sidebar_dragging = false,
+            Message::Window(window::Event::Unfocused) => {
+                self.sidebar_dragging = false;
+                self.tab_dragging = false;
+            }
             Message::Window(window::Event::CloseRequested) => return self.update(Message::Quit),
             Message::Window(window::Event::FileDropped(path)) => {
                 self.open_path(path);
@@ -1038,5 +1077,121 @@ pub(in crate::app) mod tests {
         assert_eq!(app.docs.len(), 1);
         assert!(app.is_lone_blank_untitled());
         assert!(app.error.is_some());
+    }
+
+    #[test]
+    fn reorder_tab_updates_order_keeps_active_aligned_and_persists() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = test_app(dir.path());
+        let _ = app.update(Message::New);
+        let _ = app.update(Message::New);
+        let _ = app.update(Message::New);
+        assert_eq!(app.docs.len(), 4);
+
+        let ids: Vec<String> = app.docs.iter().map(|d| d.state.id.clone()).collect();
+        let _ = app.update(Message::Select(1));
+        assert_eq!(app.active, 1);
+
+        // Move active tab forward (1 -> 3).
+        let _ = app.update(Message::ReorderTab(1, 3));
+        assert_eq!(
+            app.docs
+                .iter()
+                .map(|d| d.state.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![
+                ids[0].as_str(),
+                ids[2].as_str(),
+                ids[3].as_str(),
+                ids[1].as_str()
+            ]
+        );
+        assert_eq!(app.active, 3);
+        assert_eq!(app.doc().state.id, ids[1]);
+
+        // Move an earlier tab forward across active (0 -> 3): active shifts left to 2.
+        let _ = app.update(Message::ReorderTab(0, 3));
+        assert_eq!(
+            app.docs
+                .iter()
+                .map(|d| d.state.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![
+                ids[2].as_str(),
+                ids[3].as_str(),
+                ids[1].as_str(),
+                ids[0].as_str()
+            ]
+        );
+        assert_eq!(app.active, 2);
+        assert_eq!(app.doc().state.id, ids[1]);
+
+        // Move a later tab backward across active (3 -> 1): active shifts right to 3.
+        let _ = app.update(Message::ReorderTab(3, 1));
+        assert_eq!(
+            app.docs
+                .iter()
+                .map(|d| d.state.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![
+                ids[2].as_str(),
+                ids[0].as_str(),
+                ids[3].as_str(),
+                ids[1].as_str()
+            ]
+        );
+        assert_eq!(app.active, 3);
+        assert_eq!(app.doc().state.id, ids[1]);
+
+        // No-op and out-of-bounds reorders leave state untouched.
+        let _ = app.update(Message::ReorderTab(2, 2));
+        let _ = app.update(Message::ReorderTab(0, 99));
+        let _ = app.update(Message::ReorderTab(99, 0));
+        assert_eq!(
+            app.docs
+                .iter()
+                .map(|d| d.state.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![
+                ids[2].as_str(),
+                ids[0].as_str(),
+                ids[3].as_str(),
+                ids[1].as_str()
+            ]
+        );
+        assert_eq!(app.active, 3);
+
+        // Verify SQLite persistence across restore_session.
+        let session = app.storage.restore_session().unwrap();
+        assert_eq!(
+            session
+                .documents
+                .iter()
+                .map(|d| d.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![
+                ids[2].as_str(),
+                ids[0].as_str(),
+                ids[3].as_str(),
+                ids[1].as_str()
+            ]
+        );
+        assert_eq!(session.active_id.as_deref(), Some(ids[1].as_str()));
+    }
+
+    #[test]
+    fn dismiss_during_tab_drag_cancels_drag_without_closing_find_bar() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = test_app(dir.path());
+        app.find_open = true;
+        let _ = app.update(Message::TabDragActive(true));
+        assert!(app.tab_dragging);
+
+        let _ = app.update(Message::Dismiss);
+        assert!(!app.tab_dragging);
+        assert!(app.find_open, "first Escape only cancels the tab drag");
+
+        let _ = app.update(Message::Dismiss);
+        assert!(!app.find_open, "second Escape closes the find bar");
     }
 }

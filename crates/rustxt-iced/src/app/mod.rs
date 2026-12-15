@@ -45,6 +45,8 @@ const FAST_TICK: Duration = Duration::from_millis(250);
 const SLOW_TICK: Duration = Duration::from_secs(1);
 
 const EDITOR: &str = "editor";
+pub(super) const TOP_TABS_SCROLL: &str = "top-tabs-scroll";
+pub(super) const LEFT_TABS_SCROLL: &str = "left-tabs-scroll";
 pub(super) const MIN_SIDEBAR_WIDTH: f32 = 200.0;
 pub(super) const DEFAULT_SIDEBAR_WIDTH: f32 = 220.0;
 pub(super) const MAX_SIDEBAR_WIDTH: f32 = 420.0;
@@ -195,6 +197,7 @@ pub struct App {
     window_size: iced::Size,
     sidebar_width: f32,
     sidebar_dragging: bool,
+    tab_dragging: bool,
     modifiers: keyboard::Modifiers,
     association_status: crate::associations::AssociationStatus,
 }
@@ -296,6 +299,7 @@ impl App {
             window_size,
             sidebar_width,
             sidebar_dragging: false,
+            tab_dragging: false,
             modifiers: keyboard::Modifiers::default(),
             association_status: crate::associations::initial_status(),
         };
@@ -454,6 +458,7 @@ impl App {
                     | Message::Date
                     | Message::CloseActive
                     | Message::NextTab(_)
+                    | Message::ReorderTab(..)
                     | Message::New
                     | Message::Open
                     | Message::Save(_)
@@ -485,6 +490,9 @@ impl App {
             | Message::SaveNext
             | Message::SavePicked(..)
             | Message::Select(_)
+            | Message::ReorderTab(..)
+            | Message::TabDragActive(_)
+            | Message::TabScrollBy(_)
             | Message::Close(_)
             | Message::Quit
             | Message::ReopenLast
