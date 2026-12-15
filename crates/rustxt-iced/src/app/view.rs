@@ -25,7 +25,8 @@ pub(super) fn sidebar_max_chars(sidebar_width: f32) -> usize {
 }
 
 pub(super) fn has_more_below(metrics: text_editor::ScrollMetrics) -> bool {
-    metrics.total_lines > metrics.visible_lines + 0.5
+    metrics.visible_lines > 0.0
+        && metrics.total_lines > metrics.visible_lines + 0.5
         && metrics.scroll_lines + metrics.visible_lines < metrics.total_lines - 0.25
 }
 
@@ -148,37 +149,33 @@ impl App {
                     .or_else(|| super::menus::editor_binding(press.key.as_ref(), press.modifiers))
                     .or_else(|| text_editor::Binding::from_key_press(press))
             });
-        let editor: Element<'_, Message> = if has_more_below(metrics) || self.find_open {
-            let mut layers = widget::stack![editor];
-            if has_more_below(metrics) {
-                let fade = container(space::horizontal().width(Fill).height(8))
-                    .width(Fill)
-                    .style(move |theme| {
-                        let bg = colors.get(theme).background;
-                        let gradient =
-                            iced::gradient::Linear::new(iced::Radians(std::f32::consts::PI))
-                                .add_stop(0.0, bg.scale_alpha(0.0))
-                                .add_stop(0.5, bg.scale_alpha(0.45))
-                                .add_stop(0.75, bg)
-                                .add_stop(1.0, bg);
-                        container::Style {
-                            background: Some(iced::Background::Gradient(gradient.into())),
-                            ..Default::default()
-                        }
-                    });
-                layers = layers.push(container(fade).align_bottom(Fill).width(Fill).height(Fill));
-            }
-            if self.find_open {
-                layers = layers.push(
-                    container(widget::opaque(self.find_bar()))
-                        .align_right(Fill)
-                        .padding([8, 18]),
-                );
-            }
-            layers.into()
-        } else {
-            editor.into()
-        };
+        // Keep TextEditor inside a stable Stack + Column slot so focus state is never reset
+        // across layout frames or when overlays / the horizontal scrollbar toggle.
+        let mut layers = widget::stack![editor].width(Fill).height(Fill);
+        if has_more_below(metrics) {
+            let fade = container(space::horizontal().width(Fill).height(8))
+                .width(Fill)
+                .style(move |theme| {
+                    let bg = colors.get(theme).background;
+                    let gradient = iced::gradient::Linear::new(iced::Radians(std::f32::consts::PI))
+                        .add_stop(0.0, bg.scale_alpha(0.0))
+                        .add_stop(0.5, bg.scale_alpha(0.45))
+                        .add_stop(0.75, bg)
+                        .add_stop(1.0, bg);
+                    container::Style {
+                        background: Some(iced::Background::Gradient(gradient.into())),
+                        ..Default::default()
+                    }
+                });
+            layers = layers.push(container(fade).align_bottom(Fill).width(Fill).height(Fill));
+        }
+        if self.find_open {
+            layers = layers.push(
+                container(widget::opaque(self.find_bar()))
+                    .align_right(Fill)
+                    .padding([8, 18]),
+            );
+        }
         let v_scrollbar = scrollbar::EditorScrollbar::new(
             scrollbar::Axis::Vertical,
             metrics.scroll_lines,
@@ -192,10 +189,9 @@ impl App {
                 })
             },
         );
-        let editor_with_v = row![editor, v_scrollbar].width(Fill).height(Fill);
-        let editor: Element<'_, Message> = if self.config.editor.word_wrap {
-            editor_with_v.into()
-        } else {
+        let editor_with_v = row![layers, v_scrollbar].width(Fill).height(Fill);
+        let mut editor_pane = column![editor_with_v].width(Fill).height(Fill);
+        if !self.config.editor.word_wrap {
             let h_scrollbar = scrollbar::EditorScrollbar::new(
                 scrollbar::Axis::Horizontal,
                 metrics.scroll_x,
@@ -209,11 +205,9 @@ impl App {
                 .width(scrollbar::TRACK_THICKNESS)
                 .height(scrollbar::TRACK_THICKNESS)
                 .style(move |theme| scrollbar::corner_style(colors.get(theme)));
-            column![editor_with_v, row![h_scrollbar, corner].width(Fill)]
-                .width(Fill)
-                .height(Fill)
-                .into()
-        };
+            editor_pane = editor_pane.push(row![h_scrollbar, corner].width(Fill));
+        }
+        let editor: Element<'_, Message> = editor_pane.into();
         let separator = || {
             container(space::horizontal().height(1))
                 .width(Fill)
@@ -870,6 +864,14 @@ mod tests {
 
     #[test]
     fn bottom_fade_only_shows_when_more_content_lies_below() {
+        let pre_layout = text_editor::ScrollMetrics {
+            scroll_lines: 0.0,
+            total_lines: 1.0,
+            visible_lines: 0.0,
+            ..Default::default()
+        };
+        assert!(!has_more_below(pre_layout));
+
         let short = text_editor::ScrollMetrics {
             scroll_lines: 0.0,
             total_lines: 10.0,
