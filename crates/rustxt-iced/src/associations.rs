@@ -294,6 +294,7 @@ mod imp {
             REG_EXPAND_SZ, REG_NONE, REG_SZ, RRF_RT_REG_SZ,
         },
         UI::Shell::{SHChangeNotify, ShellExecuteW, SHCNE_ASSOCCHANGED, SHCNF_IDLIST},
+        UI::WindowsAndMessaging::SW_SHOWNORMAL,
     };
 
     const PROGID: &str = "RusTXT.txt";
@@ -302,7 +303,6 @@ mod imp {
     const TYPE_FRIENDLY_NAME: &str = "Plain Text Document";
     const DEFAULT_TXT_ICON: &str = r"%SystemRoot%\System32\imageres.dll,-102";
     const CAPABILITIES_PATH: &str = r"Software\RusTXT\Capabilities";
-    const SW_SHOWNORMAL: i32 = 1;
 
     fn to_wide(value: &str) -> Vec<u16> {
         OsStr::new(value)
@@ -482,8 +482,7 @@ mod imp {
             Ok(current) if paths_equal_windows(registered_exe, &current) => {
                 AssociationStatus::Registered
             }
-            Ok(_) => AssociationStatus::RegisteredElsewhere(registered_exe.to_owned()),
-            Err(_) => AssociationStatus::RegisteredElsewhere(registered_exe.to_owned()),
+            _ => AssociationStatus::RegisteredElsewhere(registered_exe.to_owned()),
         }
     }
 
