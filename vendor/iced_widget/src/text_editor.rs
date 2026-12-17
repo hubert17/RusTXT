@@ -118,6 +118,7 @@ pub struct TextEditor<
     min_height: f32,
     max_height: f32,
     padding: Padding,
+    top_offset: f32,
     wrapping: Wrapping,
     class: Theme::Class<'a>,
     key_binding: Option<Box<dyn Fn(KeyPress) -> Option<Binding<Message>> + 'a>>,
@@ -151,6 +152,7 @@ where
             min_height: 0.0,
             max_height: f32::INFINITY,
             padding: Padding::new(5.0),
+            top_offset: 0.0,
             wrapping: Wrapping::default(),
             class: <Theme as Catalog>::default(),
             key_binding: None,
@@ -261,6 +263,13 @@ where
         self
     }
 
+    /// Shifts rendered text, selection, caret, and pointer hit-testing down by
+    /// `offset` pixels without shrinking the clip rectangle or layout bounds.
+    pub fn top_offset(mut self, offset: impl Into<Pixels>) -> Self {
+        self.top_offset = offset.into().0;
+        self
+    }
+
     /// Sets the [`Wrapping`] strategy of the [`TextEditor`].
     pub fn wrapping(mut self, wrapping: Wrapping) -> Self {
         self.wrapping = wrapping;
@@ -308,6 +317,7 @@ where
             min_height: self.min_height,
             max_height: self.max_height,
             padding: self.padding,
+            top_offset: self.top_offset,
             wrapping: self.wrapping,
             class: self.class,
             key_binding: self.key_binding,
@@ -366,7 +376,9 @@ where
         let internal = self.content.0.borrow_mut();
 
         let text_bounds = bounds.shrink(self.padding);
-        let translation = text_bounds.position() - Point::ORIGIN;
+        let translation =
+            Point::new(text_bounds.x, text_bounds.y + self.top_offset)
+                - Point::ORIGIN;
 
         let cursor = match internal.editor.selection() {
             Selection::Caret(position) => position,
@@ -828,7 +840,10 @@ where
             event,
             state,
             layout.bounds(),
-            self.padding,
+            Padding {
+                top: self.padding.top + self.top_offset,
+                ..self.padding
+            },
             cursor,
             self.key_binding.as_deref(),
         ) {
@@ -1088,6 +1103,8 @@ where
         );
 
         let text_bounds = bounds.shrink(self.padding);
+        let text_origin =
+            Point::new(text_bounds.x, text_bounds.y + self.top_offset);
 
         if internal.editor.is_empty() {
             if let Some(placeholder) = self.placeholder.clone() {
@@ -1105,7 +1122,7 @@ where
                         shaping: text::Shaping::Advanced,
                         wrapping: self.wrapping,
                     },
-                    text_bounds.position(),
+                    text_origin,
                     style.placeholder,
                     text_bounds,
                 );
@@ -1113,13 +1130,13 @@ where
         } else {
             renderer.fill_editor(
                 &internal.editor,
-                text_bounds.position(),
+                text_origin,
                 style.value,
                 text_bounds,
             );
         }
 
-        let translation = text_bounds.position() - Point::ORIGIN;
+        let translation = text_origin - Point::ORIGIN;
 
         if let Some(focus) = state.focus.as_ref() {
             match internal.editor.selection() {

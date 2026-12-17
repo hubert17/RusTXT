@@ -37,6 +37,16 @@ fn clamp_menu_top(top: f32, natural_h: f32, window_h: f32, min_top: f32) -> (f32
     (clamped_top, max_height)
 }
 
+pub(super) const EDITOR_TOP_INSET: f32 = 12.0;
+
+pub(super) fn editor_top_offset(scroll_line: usize, scroll_vertical: f32) -> f32 {
+    if scroll_line == 0 {
+        (EDITOR_TOP_INSET - scroll_vertical).max(0.0)
+    } else {
+        0.0
+    }
+}
+
 pub(super) fn has_more_below(metrics: text_editor::ScrollMetrics) -> bool {
     metrics.visible_lines > 0.0
         && metrics.total_lines > metrics.visible_lines + 0.5
@@ -228,15 +238,18 @@ impl App {
             .style(move |theme| colors.get(theme).bar());
         let doc = self.doc();
         let metrics = doc.scroll_metrics();
+        let (scroll_line, scroll_vertical, _) = doc.content().scroll_position();
+        let top_offset = editor_top_offset(scroll_line, scroll_vertical);
         let editor = text_editor(doc.content())
             .id(EDITOR)
             .height(Fill)
             .padding(iced::Padding {
-                top: 8.0,
+                top: 0.0,
                 right: 12.0,
                 bottom: 2.0,
                 left: 12.0,
             })
+            .top_offset(top_offset)
             .font(self.editor_font)
             .size(self.editor_size * self.config.appearance.zoom as f32 / 100.0)
             .wrapping(if self.config.editor.word_wrap {
@@ -1325,5 +1338,13 @@ mod tests {
         let (top, max_h) = clamp_menu_top(100.0, 300.0, 180.0, 6.0);
         assert_eq!(top, 6.0);
         assert_eq!(max_h, 166.0);
+    }
+
+    #[test]
+    fn editor_top_offset_applies_at_top_and_collapses_when_scrolled() {
+        assert_eq!(editor_top_offset(0, 0.0), EDITOR_TOP_INSET);
+        assert_eq!(editor_top_offset(0, 5.0), EDITOR_TOP_INSET - 5.0);
+        assert_eq!(editor_top_offset(0, 12.0), 0.0);
+        assert_eq!(editor_top_offset(1, 0.0), 0.0);
     }
 }

@@ -18,6 +18,8 @@ are included. Workspace `[patch.crates-io]` entries pin the copies reproducibly.
 
 - Expose the default renderer's scroll position and `selection_top_y` through `Content` so RusTXT can
   preserve viewports across tab switches and restarts and detect overlap with overlays.
+- Add `TextEditor::top_offset` so RusTXT can keep clean top padding at scroll 0 while letting
+  scrolled text run flush to the top clip edge without triggering re-layout.
 
 Regression tests live in `crates/rustxt-iced/src/document.rs`. Re-evaluate these
 patches when updating Iced; do not drop them without running those tests and the

@@ -43,12 +43,11 @@ panel, so one failure measures 174 px and two 230 px (ratio 1.32) at 100%
 scale. A dialog that drops the second failure stays at the one-entry height
 (ratio 1.0); 1.2 (209 px) is about 20 px clear of both. Heights are printed."""
 SEAM_HALF_HEIGHT = 6
-"""Rows above and below the menu/editor boundary in the seam strip. The menu
-text ends well above the boundary and the first editor line starts below the
-editor padding, so a correct frame has only flat colour here."""
+"""Rows immediately above the menu/editor boundary in the seam strip. Menu
+bar text ends well above the separator, and editor text is clipped cleanly at
+the top edge (`top` padding is 0 px), so no editor glyphs paint above it."""
 SEAM_MAX_COLORS = 3
-"""Menu bar background, the 1 px separator and the editor background. A
-glyph fragment painted into the strip adds anti-aliased colours."""
+"""Menu bar background, separator, and anti-aliased edge or flat chrome."""
 TAB_TITLE_CROP = (40, 0, 580, 46)
 """Tab bar strip in logical px from crates/rustxt-iced/src/app/view.rs:
 tabs are 216 px wide with 4 px spacing (tab 3 spans 440-656); x 40-620 skips
@@ -222,7 +221,7 @@ with tempfile.TemporaryDirectory(prefix='rustxt-regressions-') as temp:
             app.wait_for(lambda: not db.active_text().endswith('x'), 'Backspace not persisted')
         shot = app.wait_for(lambda: stable_capture(app, 'after-edits'), 'Editor did not settle after the edits')
         (_, top, width, _), _ = editor_region(app, shot)
-        strip = (10, top - SEAM_HALF_HEIGHT, width - 20, 2 * SEAM_HALF_HEIGHT)
+        strip = (10, top - SEAM_HALF_HEIGHT, width - 20, SEAM_HALF_HEIGHT)
         colors = distinct_colors(shot, strip)
         print(f'  seam strip {strip}: {colors} distinct colours', flush=True)
         assert colors <= SEAM_MAX_COLORS, (

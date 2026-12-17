@@ -7,6 +7,13 @@ accompany each GitHub Release live in `docs/releases/<version>.md`.
 
 ## [Unreleased]
 
+## [0.7.5] - 2026-12-18
+
+### Changed
+
+- Notepad-style scrollable top editor padding: keeps a `12 px` top inset when scrolled to the very top (`scroll == 0`) via `TextEditor::top_offset` and collapses smoothly to flush `0 px` once scrolled, with zero re-layout cost.
+- Updated top Find-bar overlap detection for the dynamic `top_offset` and adjusted the Linux `menu-bar-seam` regression check to match flush scrolled text.
+
 ## [0.7.4] - 2026-12-18
 
 ### Added

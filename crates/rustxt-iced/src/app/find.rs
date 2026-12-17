@@ -181,6 +181,8 @@ impl App {
     pub(super) fn find_bar_should_dock_bottom(&self) -> bool {
         let (_, two_rows, compact_replace) = find_bar_layout(self.find_bar_editor_width());
         let doc = self.doc();
+        let (scroll_line, scroll_vertical, _) = doc.content().scroll_position();
+        let top_offset = super::view::editor_top_offset(scroll_line, scroll_vertical);
         let text_top_y = match doc.selection_top_y() {
             Some(y) => y,
             None => {
@@ -188,7 +190,6 @@ impl App {
                 let top_line = cursor.selection.map_or(cursor.position.line, |sel| {
                     sel.line.min(cursor.position.line)
                 });
-                let (scroll_line, scroll_vertical, _) = doc.content().scroll_position();
                 if top_line < scroll_line {
                     return false;
                 }
@@ -197,7 +198,12 @@ impl App {
                 ((top_line - scroll_line) as f32 * line_height - scroll_vertical).max(0.0)
             }
         };
-        find_bar_overlaps_top(text_top_y, two_rows, self.replace_open, compact_replace)
+        find_bar_overlaps_top(
+            text_top_y + top_offset,
+            two_rows,
+            self.replace_open,
+            compact_replace,
+        )
     }
     pub(super) fn find_bar(&self, at_bottom: bool) -> Element<'_, Message> {
         let colors = self.colors();
@@ -471,10 +477,7 @@ fn find_bar_overlaps_top(
     replace_open: bool,
     compact_replace: bool,
 ) -> bool {
-    // Editor text area starts at y = 8.0 inside the editor stack (padding.top = 8.0).
-    const EDITOR_TOP_PADDING: f32 = 8.0;
-    selection_top_y + EDITOR_TOP_PADDING
-        < find_bar_top_band(two_rows, replace_open, compact_replace)
+    selection_top_y < find_bar_top_band(two_rows, replace_open, compact_replace)
 }
 
 #[cfg(test)]
