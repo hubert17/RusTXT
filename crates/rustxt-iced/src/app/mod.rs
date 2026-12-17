@@ -21,7 +21,7 @@ use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, Mutex,
     },
     time::{Duration, Instant},
 };
@@ -41,8 +41,37 @@ const UI: f32 = 44.0 / 3.0;
 const CAPTION: f32 = UI * 0.85;
 /// Tick cadence while snapshots, view state or deferred writes are pending.
 const FAST_TICK: Duration = Duration::from_millis(250);
-/// Tick cadence when idle: only the single-instance inbox needs polling.
+/// Debounce window for re-scanning search matches in large documents while typing.
+pub(super) const SEARCH_DEBOUNCE: Duration = Duration::from_millis(80);
+/// Fallback tick cadence when idle if OS inbox watching could not be started.
 const SLOW_TICK: Duration = Duration::from_secs(1);
+
+#[derive(Clone, Copy)]
+enum WatchEvent {
+    Config,
+    Inbox,
+}
+
+static WATCH_TX: Mutex<Option<iced::futures::channel::mpsc::UnboundedSender<WatchEvent>>> =
+    Mutex::new(None);
+
+fn push_watch_event(event: WatchEvent) {
+    if let Ok(mut guard) = WATCH_TX.lock() {
+        if let Some(sender) = guard.as_ref() {
+            if sender.unbounded_send(event).is_err() {
+                *guard = None;
+            }
+        }
+    }
+}
+
+fn watch_stream() -> impl iced::futures::Stream<Item = WatchEvent> {
+    let (tx, rx) = iced::futures::channel::mpsc::unbounded();
+    if let Ok(mut guard) = WATCH_TX.lock() {
+        *guard = Some(tx);
+    }
+    rx
+}
 
 const EDITOR: &str = "editor";
 pub(super) const TOP_TABS_SCROLL: &str = "top-tabs-scroll";
@@ -174,6 +203,7 @@ pub struct App {
     /// Matches are only rebuilt while the find bar is open; this marks them
     /// stale for the next Find Next while it is closed.
     search_stale: bool,
+    search_dirty: Option<Instant>,
     /// Active document selection, refreshed once per update for the view.
     selection: Range<usize>,
     settings_dirty: Option<Instant>,
@@ -187,6 +217,8 @@ pub struct App {
     instance: Instance,
     reload: Arc<AtomicBool>,
     _watcher: Option<watch::ConfigWatcher>,
+    _inbox_watcher: Option<watch::ConfigWatcher>,
+    inbox_watched: bool,
     editor_font: Font,
     editor_size: f32,
     font_names: Vec<&'static str>,
@@ -222,7 +254,7 @@ impl App {
                     parts.next()?.clamp(360.0, 3000.0),
                 ))
             })
-            .unwrap_or(iced::Size::new(1000.0, 700.0));
+            .unwrap_or(iced::Size::new(780.0, 540.0));
         let sidebar_width = storage
             .get_state("sidebar_width")?
             .and_then(|value| value.trim().parse::<f32>().ok())
@@ -248,10 +280,32 @@ impl App {
         let changed = reload.clone();
         let watcher = watch::watch(paths.watch_dirs(), move || {
             changed.store(true, Ordering::Relaxed);
+            push_watch_event(WatchEvent::Config);
         })
         .ok();
+        let inbox_watcher = watch::watch_with_quiet_period(
+            vec![instance.inbox_dir().to_path_buf()],
+            Duration::from_millis(15),
+            move || {
+                push_watch_event(WatchEvent::Inbox);
+            },
+        )
+        .ok();
+        let inbox_watched = inbox_watcher.is_some();
+        let docs: Vec<Document> = session
+            .documents
+            .into_iter()
+            .enumerate()
+            .map(|(i, state)| {
+                if i == active {
+                    Document::new(state)
+                } else {
+                    Document::new_lazy(state)
+                }
+            })
+            .collect();
         let mut app = Self {
-            docs: session.documents.into_iter().map(Document::new).collect(),
+            docs,
             active,
             storage,
             paths,
@@ -280,6 +334,7 @@ impl App {
             last_error: None,
             quit_pending: false,
             search_stale: true,
+            search_dirty: None,
             selection: 0..0,
             settings_dirty: None,
             written_config: None,
@@ -290,6 +345,8 @@ impl App {
             instance,
             reload,
             _watcher: watcher,
+            _inbox_watcher: inbox_watcher,
+            inbox_watched,
             system_monospace: system_font("monospace").unwrap_or_default(),
             editor_font: Font::MONOSPACE,
             editor_size: DEFAULT_FONT_SIZE as f32 * 4.0 / 3.0,
@@ -310,7 +367,7 @@ impl App {
         if app.docs.is_empty() {
             app.new_document();
         }
-        for doc in &mut app.docs {
+        if let Some(doc) = app.docs.get_mut(app.active) {
             doc.restore_history(&app.storage)?;
         }
         app.persist()?;
@@ -351,25 +408,22 @@ impl App {
     fn title(&self) -> String {
         let doc = self.document_title();
         if doc.is_empty() {
-            "RusTXT".into()
+            "RusTXT Gabs".into()
         } else {
-            format!("RusTXT — {doc}")
+            format!("RusTXT Gabs — {doc}")
         }
     }
     fn theme(&self) -> Option<Theme> {
         self.theme.clone()
     }
     fn subscription(&self) -> Subscription<Message> {
-        let period = tick_period(
-            &self.docs,
-            self.active,
-            self.settings_dirty.is_some() || self.layout_dirty.is_some(),
-            self.reload.load(Ordering::Relaxed),
-        );
         let mut subs = vec![
-            iced::time::every(period).map(|_| Message::Tick),
             window::events().map(|(_, event)| Message::Window(event)),
             crate::macos_open::subscription().map(Message::OpenExternal),
+            iced::Subscription::run(watch_stream).map(|event| match event {
+                WatchEvent::Config => Message::ConfigChanged,
+                WatchEvent::Inbox => Message::InboxReady,
+            }),
             iced::event::listen_with(|event, status, _| {
                 if let Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) = event {
                     return Some(Message::Modifiers(modifiers));
@@ -393,6 +447,16 @@ impl App {
                 None
             }),
         ];
+        if let Some(period) = tick_period(
+            &self.docs,
+            self.active,
+            self.settings_dirty.is_some() || self.layout_dirty.is_some(),
+            self.reload.load(Ordering::Relaxed),
+            self.search_dirty.is_some(),
+            self.inbox_watched,
+        ) {
+            subs.push(iced::time::every(period).map(|_| Message::Tick));
+        }
         if self.sidebar_dragging {
             subs.push(iced::event::listen_with(|event, _, _| match event {
                 Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
@@ -405,6 +469,14 @@ impl App {
             }));
         }
         Subscription::batch(subs)
+    }
+    pub(super) fn activate(&mut self, index: usize) {
+        if index >= self.docs.len() {
+            return;
+        }
+        self.active = index;
+        let result = self.docs[index].ensure_loaded(&self.storage);
+        self.report(result);
     }
     fn doc(&self) -> &Document {
         &self.docs[self.active]
@@ -434,7 +506,11 @@ impl App {
         if let Some(doc) = self.docs.get(self.active) {
             self.selection = doc.selected_range();
             if self.find_open {
-                self.search.locate(&self.selection);
+                if self.search.all_tabs {
+                    self.search.locate_all(self.active, &self.selection);
+                } else {
+                    self.search.locate(&self.selection);
+                }
             }
         }
         task
@@ -457,6 +533,7 @@ impl App {
                     | Message::Find(_)
                     | Message::FindNext(_)
                     | Message::Date
+                    | Message::ToggleLineEnding
                     | Message::CloseActive
                     | Message::NextTab(_)
                     | Message::ReorderTab(..)
@@ -482,6 +559,8 @@ impl App {
             Message::CloseActive
             | Message::NextTab(_)
             | Message::Tick
+            | Message::InboxReady
+            | Message::ConfigChanged
             | Message::New
             | Message::Open
             | Message::Opened(_)
@@ -519,7 +598,8 @@ impl App {
             | Message::Pasted(_)
             | Message::SelectAll
             | Message::Delete
-            | Message::Date => self.update_editing(message),
+            | Message::Date
+            | Message::ToggleLineEnding => self.update_editing(message),
             Message::ZoomBy(_)
             | Message::Settings
             | Message::Wrap(_)
@@ -547,6 +627,7 @@ impl App {
             | Message::MatchCase(_)
             | Message::WholeWord(_)
             | Message::Regex(_)
+            | Message::SearchAllTabs(_)
             | Message::FindNext(_)
             | Message::Replace
             | Message::ReplaceAll => self.update_find(message),
@@ -565,17 +646,30 @@ impl App {
     }
 }
 
-/// Tick quickly while anything is waiting to be written or restored;
-/// otherwise only often enough to notice a second launch's inbox message.
-fn tick_period(docs: &[Document], active: usize, deferred: bool, reload: bool) -> Duration {
+/// Tick quickly while anything is waiting to be written, restored, or
+/// re-searched; when idle and OS inbox watching is active, skip the timer
+/// completely so idle CPU wakeups drop to zero.
+fn tick_period(
+    docs: &[Document],
+    active: usize,
+    deferred: bool,
+    reload: bool,
+    search_pending: bool,
+    inbox_watched: bool,
+) -> Option<Duration> {
+    if search_pending {
+        return Some(SEARCH_DEBOUNCE);
+    }
     let busy = deferred
         || reload
         || docs.iter().any(|d| d.content_dirty || d.view_dirty)
         || docs.get(active).is_some_and(Document::viewport_pending);
     if busy {
-        FAST_TICK
+        Some(FAST_TICK)
+    } else if inbox_watched {
+        None
     } else {
-        SLOW_TICK
+        Some(SLOW_TICK)
     }
 }
 
@@ -605,23 +699,49 @@ mod tests {
     fn timer_only_runs_fast_while_work_is_pending() {
         let mut docs = vec![doc("a"), doc("b")];
         // A fresh document still has its viewport to restore on the first tick.
-        assert_eq!(tick_period(&docs, 0, false, false), FAST_TICK);
+        assert_eq!(
+            tick_period(&docs, 0, false, false, false, false),
+            Some(FAST_TICK)
+        );
         for d in &mut docs {
             d.restore_viewport();
         }
-        assert_eq!(tick_period(&docs, 0, false, false), SLOW_TICK);
+        assert_eq!(
+            tick_period(&docs, 0, false, false, false, false),
+            Some(SLOW_TICK)
+        );
+        assert_eq!(tick_period(&docs, 0, false, false, false, true), None);
         docs[1].action(Action::Move(Motion::Right));
-        assert_eq!(tick_period(&docs, 0, false, false), FAST_TICK);
+        assert_eq!(
+            tick_period(&docs, 0, false, false, false, true),
+            Some(FAST_TICK)
+        );
         docs[1].view_dirty = false;
-        assert_eq!(tick_period(&docs, 0, false, false), SLOW_TICK);
+        assert_eq!(tick_period(&docs, 0, false, false, false, true), None);
         docs[0].action(Action::Edit(Edit::Insert('x')));
-        assert_eq!(tick_period(&docs, 0, false, false), FAST_TICK);
+        assert_eq!(
+            tick_period(&docs, 0, false, false, false, true),
+            Some(FAST_TICK)
+        );
         docs[0].content_dirty = false;
         docs[0].view_dirty = false;
-        assert_eq!(tick_period(&docs, 0, true, false), FAST_TICK);
-        assert_eq!(tick_period(&docs, 0, false, true), FAST_TICK);
-        assert_eq!(tick_period(&docs, 0, false, false), SLOW_TICK);
-        assert_eq!(tick_period(&[], 0, false, false), SLOW_TICK);
+        assert_eq!(
+            tick_period(&docs, 0, true, false, false, true),
+            Some(FAST_TICK)
+        );
+        assert_eq!(
+            tick_period(&docs, 0, false, true, false, true),
+            Some(FAST_TICK)
+        );
+        assert_eq!(
+            tick_period(&docs, 0, false, false, true, true),
+            Some(SEARCH_DEBOUNCE)
+        );
+        assert_eq!(
+            tick_period(&docs, 0, false, false, false, false),
+            Some(SLOW_TICK)
+        );
+        assert_eq!(tick_period(&[], 0, false, false, false, true), None);
     }
 
     #[test]
@@ -714,23 +834,23 @@ mod tests {
     fn window_title_shows_app_name_prefix_dirty_marker_and_preview() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = crate::app::documents::tests::test_app(dir.path());
-        assert_eq!(app.title(), "RusTXT — Untitled 1");
+        assert_eq!(app.title(), "RusTXT Gabs — Untitled 1");
 
         app.doc_mut().replace(0..0, "\n  First note line");
-        assert_eq!(app.title(), "RusTXT — *First note line");
+        assert_eq!(app.title(), "RusTXT Gabs — *First note line");
 
         let long = "a".repeat(60);
         let len = app.doc().state.content.len();
         app.doc_mut().replace(0..len, &long);
-        assert_eq!(app.title(), format!("RusTXT — *{}…", "a".repeat(48)));
+        assert_eq!(app.title(), format!("RusTXT Gabs — *{}…", "a".repeat(48)));
 
         let file = dir.path().join("readme.md");
         std::fs::write(&file, "# Hello").unwrap();
         app.open_path(file);
-        assert_eq!(app.title(), "RusTXT — readme.md");
+        assert_eq!(app.title(), "RusTXT Gabs — readme.md");
 
         app.doc_mut().replace(0..0, "edit ");
-        assert_eq!(app.title(), "RusTXT — *readme.md");
+        assert_eq!(app.title(), "RusTXT Gabs — *readme.md");
     }
 
     #[test]
@@ -772,7 +892,7 @@ mod tests {
 
         let _ = app.update(Message::Wrap(true));
         let _ = app.update(Message::ScrollHorizontal(0.5));
-        assert_eq!(app.doc().content.scroll_position().2, 0.0);
+        assert_eq!(app.doc().content().scroll_position().2, 0.0);
     }
 
     #[test]

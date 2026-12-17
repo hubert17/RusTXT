@@ -7,6 +7,24 @@ accompany each GitHub Release live in `docs/releases/<version>.md`.
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-18
+
+### Added
+
+- Cross-tab search (**All tabs**) with debounced re-scanning on large documents, accurate `N of total` indexing across tab switches, and active-tab-scoped `Replace all`.
+- Interactive status bar controls: clickable `Ln X, Col Y` (**Go to line**), live selection character count, word and character counts, clickable zoom reset (`100%`), and clickable `Unix (LF)` / `Windows (CRLF)` line-ending toggle.
+- Selected-text pre-fill when opening Find (`Ctrl+F`) or Replace (`Ctrl+H`), plus automatic bottom-right docking of the Find/Replace overlay whenever the active match overlaps the top band.
+- Windows default `monospace` font set to **Consolas**.
+
+### Changed
+
+- Full performance overhaul: release `lto = "fat"` and `panic = "abort"`, O(1) incremental edit fast paths and word/character counts, deferred SHA-256 fingerprinting, lazy inactive tab loading, zero-clone history serialization, batched SQLite transactions, and event-driven config/inbox watchers with zero idle ticks.
+- Adaptive Find/Replace bar layout, widened default window (`780 × 540`), widened menus with `Wrapping::None`, revised spring-binder app icon wired into window settings, and **RusTXT Gabs** branding in the window title bar and About dialog.
+
+### Fixed
+
+- Double-click word selection and triple-click line selection reporting full bounds in vendored `iced_graphics`, plus `Search::locate_all` index tracking across tabs.
+
 ## [0.7.2] - 2026-12-16
 
 ### Added

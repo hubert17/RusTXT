@@ -314,6 +314,24 @@ impl editor::Editor for Editor {
     fn cursor(&self) -> Cursor {
         let editor = &self.internal().editor;
 
+        match editor.selection() {
+            cosmic_text::Selection::Word(_) | cosmic_text::Selection::Line(_) => {
+                if let Some((start, end)) = editor.selection_bounds() {
+                    return Cursor {
+                        position: Position {
+                            line: end.line,
+                            column: end.index,
+                        },
+                        selection: Some(Position {
+                            line: start.line,
+                            column: start.index,
+                        }),
+                    };
+                }
+            }
+            _ => {}
+        }
+
         let position = {
             let cursor = editor.cursor();
 
@@ -324,10 +342,10 @@ impl editor::Editor for Editor {
         };
 
         let selection = match editor.selection() {
-            cosmic_text::Selection::None => None,
-            cosmic_text::Selection::Normal(cursor)
-            | cosmic_text::Selection::Line(cursor)
-            | cosmic_text::Selection::Word(cursor) => Some(Position {
+            cosmic_text::Selection::None
+            | cosmic_text::Selection::Word(_)
+            | cosmic_text::Selection::Line(_) => None,
+            cosmic_text::Selection::Normal(cursor) => Some(Position {
                 line: cursor.line,
                 column: cursor.index,
             }),
@@ -566,6 +584,11 @@ impl editor::Editor for Editor {
                             affinity: cosmic_text::Affinity::Before,
                         },
                     ));
+            }
+            if internal.bounds.width > 0.0 && internal.bounds.height > 0.0 {
+                let mut font_system =
+                    text::font_system().write().expect("Write font system");
+                internal.editor.shape_as_needed(font_system.raw(), false);
             }
         });
     }

@@ -12,6 +12,10 @@ pub struct Instance {
     inbox: PathBuf,
 }
 impl Instance {
+    pub fn inbox_dir(&self) -> &Path {
+        &self.inbox
+    }
+
     pub fn acquire(data: &Path, paths: &[PathBuf]) -> Result<Option<Self>, String> {
         fs::create_dir_all(data).map_err(|e| e.to_string())?;
         let lock = OpenOptions::new()

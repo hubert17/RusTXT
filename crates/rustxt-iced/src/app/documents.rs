@@ -102,26 +102,45 @@ pub(super) fn suggested_save_name(state: &DocumentState) -> String {
 
 impl App {
     pub(super) fn persist(&mut self) -> Result<(), String> {
-        for doc in &mut self.docs {
-            doc.persist(&self.storage)?;
-        }
-        let order: Vec<_> = self.docs.iter().map(|d| d.state.id.clone()).collect();
-        let active = order.get(self.active).map(String::as_str).unwrap_or("");
-        self.storage.update_layout(&order, active)?;
-        self.closed = self.storage.closed_documents()?;
+        let Self {
+            docs,
+            storage,
+            active,
+            closed,
+            ..
+        } = self;
+        storage.with_transaction(|| {
+            for doc in docs.iter_mut() {
+                if doc.content_dirty {
+                    doc.persist(storage)?;
+                } else if doc.view_dirty {
+                    doc.persist_view(storage)?;
+                }
+            }
+            let order: Vec<_> = docs.iter().map(|d| d.state.id.clone()).collect();
+            let active_id = order.get(*active).map(String::as_str).unwrap_or("");
+            storage.update_layout(&order, active_id)
+        })?;
+        *closed = storage.closed_documents()?;
         Ok(())
     }
-    /// Write what changed since the last tick: a full snapshot for edited
-    /// text, or only cursor and scroll when just the view moved.
+    /// Write what changed since the last tick inside a single transaction:
+    /// a full snapshot for edited text, or only cursor and scroll when just the view moved.
     fn flush(&mut self) -> Result<(), String> {
-        for doc in &mut self.docs {
-            if doc.content_dirty {
-                doc.persist(&self.storage)?;
-            } else if doc.view_dirty {
-                doc.persist_view(&self.storage)?;
-            }
+        let Self { docs, storage, .. } = self;
+        if !docs.iter().any(|d| d.content_dirty || d.view_dirty) {
+            return Ok(());
         }
-        Ok(())
+        storage.with_transaction(|| {
+            for doc in docs.iter_mut() {
+                if doc.content_dirty {
+                    doc.persist(storage)?;
+                } else if doc.view_dirty {
+                    doc.persist_view(storage)?;
+                }
+            }
+            Ok(())
+        })
     }
     /// Debounced config and window-size writes; `force` flushes them now.
     pub(super) fn flush_deferred(&mut self, force: bool) -> Result<(), String> {
@@ -152,7 +171,9 @@ impl App {
             self.docs.iter().map(|d| d.state.title.as_str()),
             LineEnding::Lf,
         );
-        self.docs.push(Document::new(state));
+        let mut doc = Document::new(state);
+        doc.content_dirty = true;
+        self.docs.push(doc);
         self.active = self.docs.len() - 1;
     }
     pub(super) fn reorder_tab(&mut self, from: usize, to: usize) {
@@ -185,17 +206,19 @@ impl App {
     }
     pub(super) fn open_path(&mut self, path: PathBuf) {
         if let Some(index) = self.open_tab_for(&path) {
-            self.active = index;
+            self.activate(index);
             return;
         }
         match files::read_document(&path.to_string_lossy()) {
             Ok(state) => {
+                let mut doc = Document::new(state);
+                doc.content_dirty = true;
                 if self.is_lone_blank_untitled() {
                     let _ = self.storage.close_document(&self.docs[0].state.id, true);
-                    self.docs[0] = Document::new(state);
+                    self.docs[0] = doc;
                     self.active = 0;
                 } else {
-                    self.docs.push(Document::new(state));
+                    self.docs.push(doc);
                     self.active = self.docs.len() - 1;
                 }
             }
@@ -300,6 +323,12 @@ impl App {
                 if let Some(doc) = self.docs.get_mut(self.active) {
                     doc.restore_viewport();
                 }
+                if self
+                    .search_dirty
+                    .is_some_and(|t| t.elapsed() >= super::SEARCH_DEBOUNCE)
+                {
+                    self.rebuild_search();
+                }
                 match self.flush() {
                     Ok(()) => self.last_error = None,
                     Err(error) => {
@@ -316,32 +345,31 @@ impl App {
                 let result = self.flush_deferred(false);
                 self.report(result);
                 if self.reload.swap(false, Ordering::Relaxed) {
-                    let loaded = config::load(&self.paths);
-                    if let Some(error) = loaded.error {
-                        self.report(Err(error));
-                    } else if self.written_config.as_ref() == Some(&loaded.config) {
-                        // Our own save coming back through the watcher; the
-                        // in-memory settings may already be ahead of it.
-                    } else {
-                        self.config = loaded.config;
-                        self.apply_appearance();
-                    }
-                    if self.settings_open {
-                        self.custom_themes = config::list_custom_themes(&self.paths);
+                    self.reload_config();
+                }
+                if !self.inbox_watched && self.last_inbox_poll.elapsed() >= INBOX_INTERVAL {
+                    self.last_inbox_poll = Instant::now();
+                    match self.instance.receive() {
+                        Ok(messages) if !messages.is_empty() => {
+                            let paths: Vec<PathBuf> = messages.into_iter().flatten().collect();
+                            return self.open_external_paths(paths);
+                        }
+                        Err(error) => self.error = Some(error),
+                        _ => {}
                     }
                 }
-                if self.last_inbox_poll.elapsed() < INBOX_INTERVAL {
-                    return Task::none();
+            }
+            Message::InboxReady => match self.instance.receive() {
+                Ok(messages) if !messages.is_empty() => {
+                    let paths: Vec<PathBuf> = messages.into_iter().flatten().collect();
+                    return self.open_external_paths(paths);
                 }
-                self.last_inbox_poll = Instant::now();
-                match self.instance.receive() {
-                    Ok(messages) if !messages.is_empty() => {
-                        let paths: Vec<PathBuf> = messages.into_iter().flatten().collect();
-                        return self.open_external_paths(paths);
-                    }
-                    Err(error) => self.error = Some(error),
-                    _ => {}
-                }
+                Err(error) => self.error = Some(error),
+                _ => {}
+            },
+            Message::ConfigChanged => {
+                self.reload.store(false, Ordering::Relaxed);
+                self.reload_config();
             }
             Message::New => {
                 self.close_menus();
@@ -424,12 +452,10 @@ impl App {
             }
             Message::Select(index) => {
                 if index < self.docs.len() {
-                    self.active = index;
+                    self.switch_tab(index);
                 }
                 self.close_menus();
                 self.refresh_search();
-                let result = self.persist();
-                self.report(result);
                 return operation::focus(EDITOR);
             }
             Message::ReorderTab(from, to) => {
@@ -458,9 +484,16 @@ impl App {
                 if index >= self.docs.len() {
                     return Task::none();
                 }
-                if let Err(error) = self.persist() {
-                    self.error = Some(error);
-                    return Task::none();
+                if self.docs[index].content_dirty || self.docs[index].view_dirty {
+                    let result = if self.docs[index].content_dirty {
+                        self.docs[index].persist(&self.storage)
+                    } else {
+                        self.docs[index].persist_view(&self.storage)
+                    };
+                    if let Err(error) = result {
+                        self.error = Some(error);
+                        return Task::none();
+                    }
                 }
                 if let Err(error) = self
                     .storage
@@ -474,6 +507,9 @@ impl App {
                     self.active -= 1;
                 }
                 self.active = self.active.min(self.docs.len().saturating_sub(1));
+                if !self.docs.is_empty() {
+                    self.activate(self.active);
+                }
                 let result = self.persist();
                 self.report(result);
                 if self.docs.is_empty() {
@@ -513,7 +549,7 @@ impl App {
                             .as_deref()
                             .and_then(|p| self.open_tab_for(Path::new(p)))
                         {
-                            self.active = existing;
+                            self.activate(existing);
                             if state.dirty {
                                 let _ = self.storage.close_document(&state.id, false);
                                 let result = self
@@ -540,6 +576,7 @@ impl App {
                         }
                         for state in states {
                             let mut doc = Document::new(state);
+                            doc.content_dirty = true;
                             let result = doc.restore_history(&self.storage);
                             self.report(result);
                             self.docs.push(doc);
@@ -569,6 +606,9 @@ impl App {
                         self.active -= 1;
                     }
                     self.active = self.active.min(self.docs.len().saturating_sub(1));
+                    if !self.docs.is_empty() {
+                        self.activate(self.active);
+                    }
                     self.discard_id = None;
                     let result = self.persist();
                     self.report(result);
@@ -664,7 +704,7 @@ impl App {
             }
             Message::Copy(cut) => {
                 self.close_menus();
-                if let Some(value) = self.doc().content.selection() {
+                if let Some(value) = self.doc().content().selection() {
                     if cut {
                         let range = self.doc().selected_range();
                         self.doc_mut().replace(range, "");
@@ -704,9 +744,39 @@ impl App {
                 self.doc_mut().replace(range, &value);
                 return operation::focus(EDITOR);
             }
+            Message::ToggleLineEnding => {
+                self.doc_mut().toggle_line_ending();
+                return operation::focus(EDITOR);
+            }
             _ => unreachable!("not an editing message"),
         }
         Task::none()
+    }
+
+    pub(super) fn switch_tab(&mut self, index: usize) {
+        self.activate(index);
+        let result = self.flush().and_then(|_| {
+            self.docs
+                .get(self.active)
+                .map_or(Ok(()), |d| self.storage.set_active_id(&d.state.id))
+        });
+        self.report(result);
+    }
+
+    fn reload_config(&mut self) {
+        let loaded = config::load(&self.paths);
+        if let Some(error) = loaded.error {
+            self.report(Err(error));
+        } else if self.written_config.as_ref() == Some(&loaded.config) {
+            // Our own save coming back through the watcher; the
+            // in-memory settings may already be ahead of it.
+        } else {
+            self.config = loaded.config;
+            self.apply_appearance();
+        }
+        if self.settings_open {
+            self.custom_themes = config::list_custom_themes(&self.paths);
+        }
     }
 }
 
@@ -932,6 +1002,14 @@ pub(in crate::app) mod tests {
             let _ = app.update(Message::SidebarResize(100.0));
             assert_eq!(app.sidebar_width, crate::app::MIN_SIDEBAR_WIDTH);
 
+            let _ = app.update(Message::SidebarResize(900.0));
+            assert_eq!(
+                app.sidebar_width,
+                crate::app::clamped_sidebar_width(900.0, app.window_size.width)
+            );
+            let _ = app.update(Message::Window(window::Event::Resized(iced::Size::new(
+                1000.0, 700.0,
+            ))));
             let _ = app.update(Message::SidebarResize(900.0));
             assert_eq!(app.sidebar_width, crate::app::MAX_SIDEBAR_WIDTH);
 

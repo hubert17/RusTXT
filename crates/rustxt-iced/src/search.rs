@@ -12,11 +12,16 @@ pub struct Search {
     pub case_sensitive: bool,
     pub whole_word: bool,
     pub regex: bool,
+    pub all_tabs: bool,
     pub matches: Vec<Range<usize>>,
+    pub tab_matches: Vec<Vec<Range<usize>>>,
+    pub total_matches: usize,
     /// More than `MAX_MATCHES` matched; only the first `MAX_MATCHES` are kept.
     pub truncated: bool,
     /// Index into `matches` of the match equal to the editor selection.
     pub current: Option<usize>,
+    /// Global 0-based index across all open tabs when `all_tabs` is true.
+    pub current_global: Option<usize>,
     pub error: Option<String>,
     compiled: Option<Compiled>,
     #[cfg(test)]
@@ -76,8 +81,11 @@ impl Search {
     }
     pub fn refresh(&mut self, text: &str) {
         self.matches.clear();
+        self.tab_matches.clear();
+        self.total_matches = 0;
         self.truncated = false;
         self.current = None;
+        self.current_global = None;
         self.error = None;
         if self.query.is_empty() {
             return;
@@ -93,9 +101,51 @@ impl Search {
                     self.matches.truncate(MAX_MATCHES);
                     self.truncated = true;
                 }
+                self.total_matches = self.matches.len();
             }
             Err(error) => self.error = Some(error),
         }
+    }
+    pub fn refresh_all<'a>(&mut self, texts: impl Iterator<Item = &'a str>, active: usize) {
+        self.matches.clear();
+        self.tab_matches.clear();
+        self.total_matches = 0;
+        self.truncated = false;
+        self.current = None;
+        self.current_global = None;
+        self.error = None;
+        if self.query.is_empty() {
+            return;
+        }
+        let regex = match self.expression() {
+            Ok(regex) => regex,
+            Err(error) => {
+                self.error = Some(error);
+                return;
+            }
+        };
+        for text in texts {
+            let remaining = MAX_MATCHES.saturating_sub(self.total_matches);
+            if remaining == 0 {
+                if !self.truncated && regex.find(text).is_some() {
+                    self.truncated = true;
+                }
+                self.tab_matches.push(Vec::new());
+                continue;
+            }
+            let mut found: Vec<Range<usize>> = regex
+                .find_iter(text)
+                .map(|m| m.range())
+                .take(remaining + 1)
+                .collect();
+            if found.len() > remaining {
+                found.truncate(remaining);
+                self.truncated = true;
+            }
+            self.total_matches += found.len();
+            self.tab_matches.push(found);
+        }
+        self.matches = self.tab_matches.get(active).cloned().unwrap_or_default();
     }
     /// Record which match, if any, the editor selection sits on.
     pub fn locate(&mut self, selection: &Range<usize>) {
@@ -108,6 +158,22 @@ impl Search {
             })
             .ok();
     }
+    pub fn locate_all(&mut self, active: usize, selection: &Range<usize>) {
+        self.current = self.tab_matches.get(active).and_then(|matches| {
+            matches
+                .binary_search_by(|m| {
+                    m.start
+                        .cmp(&selection.start)
+                        .then(m.end.cmp(&selection.end))
+                })
+                .ok()
+        });
+        let prefix: usize = self
+            .tab_matches
+            .get(..active.min(self.tab_matches.len()))
+            .map_or(0, |tabs| tabs.iter().map(Vec::len).sum());
+        self.current_global = self.current.map(|index| prefix + index);
+    }
     /// Count label for the find bar: "3 of 12", "12", "No results" or "10 000+".
     pub fn count_label(&self) -> String {
         if self.error.is_some() {
@@ -116,15 +182,20 @@ impl Search {
         if self.query.is_empty() {
             return String::new();
         }
-        if self.matches.is_empty() {
+        let (total_count, current_index) = if self.all_tabs {
+            (self.total_matches, self.current_global)
+        } else {
+            (self.matches.len(), self.current)
+        };
+        if total_count == 0 {
             return "No results".into();
         }
         let total = if self.truncated {
             format!("{}+", group_thousands(MAX_MATCHES))
         } else {
-            group_thousands(self.matches.len())
+            group_thousands(total_count)
         };
-        match self.current {
+        match current_index {
             Some(index) => format!("{} of {total}", index + 1),
             None => total,
         }
@@ -144,6 +215,42 @@ impl Search {
                 .or(self.matches.first())
                 .cloned()
         }
+    }
+    pub fn next_in_tabs(
+        &self,
+        active: usize,
+        selection: Range<usize>,
+        backwards: bool,
+    ) -> Option<(usize, Range<usize>)> {
+        let count = self.tab_matches.len();
+        if count == 0 || active >= count {
+            return None;
+        }
+        let active_matches = &self.tab_matches[active];
+        if backwards {
+            let before = active_matches.partition_point(|m| m.start < selection.start);
+            if let Some(found) = active_matches[..before].last() {
+                return Some((active, found.clone()));
+            }
+            for step in 1..=count {
+                let idx = (active + count - step) % count;
+                if let Some(found) = self.tab_matches[idx].last() {
+                    return Some((idx, found.clone()));
+                }
+            }
+        } else {
+            let from = active_matches.partition_point(|m| m.start < selection.end);
+            if let Some(found) = active_matches[from..].iter().find(|m| **m != selection) {
+                return Some((active, found.clone()));
+            }
+            for step in 1..=count {
+                let idx = (active + step) % count;
+                if let Some(found) = self.tab_matches[idx].first() {
+                    return Some((idx, found.clone()));
+                }
+            }
+        }
+        None
     }
     pub fn replacement_for(&mut self, text: &str, range: Range<usize>) -> String {
         if !self.regex {
@@ -269,5 +376,34 @@ mod tests {
         search.refresh("x");
         assert_eq!(search.count_label(), "");
         assert_eq!(group_thousands(1234567), "1 234 567");
+    }
+    #[test]
+    fn search_across_all_tabs_counts_locates_and_wraps() {
+        let mut search = Search {
+            query: "foo".into(),
+            all_tabs: true,
+            ..Search::default()
+        };
+        let tabs = ["foo bar foo", "baz", "foo qux"];
+        search.refresh_all(tabs.iter().copied(), 0);
+        assert_eq!(search.total_matches, 3);
+        assert_eq!(search.matches.len(), 2);
+        assert_eq!(search.count_label(), "3");
+
+        search.locate_all(0, &(8..11));
+        assert_eq!(search.current_global, Some(1));
+        assert_eq!(search.count_label(), "2 of 3");
+
+        // Stepping forward from last match in tab 0 lands on first match in tab 2 (skipping empty tab 1).
+        assert_eq!(search.next_in_tabs(0, 8..11, false), Some((2, 0..3)));
+        // Locating on the newly active tab tracks the match without re-scanning all tabs.
+        search.locate_all(2, &(0..3));
+        assert_eq!(search.current, Some(0));
+        assert_eq!(search.current_global, Some(2));
+        assert_eq!(search.count_label(), "3 of 3");
+        // Stepping forward from tab 2 wraps back to tab 0.
+        assert_eq!(search.next_in_tabs(2, 0..3, false), Some((0, 0..3)));
+        // Stepping backward from tab 0 wraps to last match in tab 2.
+        assert_eq!(search.next_in_tabs(0, 0..3, true), Some((2, 0..3)));
     }
 }

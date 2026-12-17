@@ -3,8 +3,9 @@
 use iced::Font;
 use std::sync::OnceLock;
 
-/// Match GTK/fontconfig aliases on Linux; retain Iced's portable fallback
-/// elsewhere. Each alias spawns `fc-match` at most once per process.
+/// Match GTK/fontconfig aliases on Linux, default `monospace` to Consolas on
+/// Windows, and retain Iced's portable fallback elsewhere. Each alias spawns
+/// `fc-match` at most once per process.
 pub fn system_font(alias: &str) -> Option<String> {
     static SANS: OnceLock<Option<String>> = OnceLock::new();
     static MONOSPACE: OnceLock<Option<String>> = OnceLock::new();
@@ -32,7 +33,11 @@ fn query_system_font(alias: &str) -> Option<String> {
             .to_owned();
         (!name.is_empty()).then_some(name)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
+    {
+        (alias == "monospace").then(|| "Consolas".to_owned())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         let _ = alias;
         None
@@ -71,5 +76,16 @@ pub fn bold_font() -> Font {
         } else {
             Font::with_name(family)
         }
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_defaults_monospace_to_consolas_and_leaves_sans_unset() {
+        assert_eq!(system_font("monospace").as_deref(), Some("Consolas"));
+        assert_eq!(system_font("sans-serif"), None);
     }
 }

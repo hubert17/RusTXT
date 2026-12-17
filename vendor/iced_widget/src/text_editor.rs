@@ -446,6 +446,19 @@ impl Content<crate::Renderer> {
         }
     }
 
+    /// Returns the top viewport Y coordinate (in pixels relative to the text area)
+    /// of the current selection or caret, if laid out inside the viewport.
+    pub fn selection_top_y(&self) -> Option<f32> {
+        match self.0.borrow().editor.selection() {
+            crate::core::text::editor::Selection::Range(ranges) => {
+                ranges.into_iter().map(|r| r.y).reduce(f32::min)
+            }
+            crate::core::text::editor::Selection::Caret(point) => {
+                (point.y >= 0.0).then_some(point.y)
+            }
+        }
+    }
+
     /// Scrolls vertically to a normalized `0.0..=1.0` position.
     pub fn scroll_to_vertical_fraction(&mut self, fraction: f32) {
         self.0

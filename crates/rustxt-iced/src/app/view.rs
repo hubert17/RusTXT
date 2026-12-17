@@ -74,7 +74,7 @@ impl App {
                 if let Ok(line) = self.go_line.parse::<usize>() {
                     let line = line
                         .saturating_sub(1)
-                        .min(self.doc().content.line_count().saturating_sub(1));
+                        .min(self.doc().content().line_count().saturating_sub(1));
                     let offset = document::byte_offset(
                         &self.doc().state.content,
                         text_editor::Position { line, column: 0 },
@@ -121,7 +121,7 @@ impl App {
             .style(move |theme| colors.get(theme).bar());
         let doc = self.doc();
         let metrics = doc.scroll_metrics();
-        let editor = text_editor(&doc.content)
+        let editor = text_editor(doc.content())
             .id(EDITOR)
             .height(Fill)
             .padding(iced::Padding {
@@ -175,11 +175,16 @@ impl App {
             layers = layers.push(container(fade).align_bottom(Fill).width(Fill).height(Fill));
         }
         if self.find_open {
-            layers = layers.push(
-                container(widget::opaque(self.find_bar()))
-                    .align_right(Fill)
-                    .padding([8, 18]),
-            );
+            let at_bottom = self.find_bar_should_dock_bottom();
+            let find_layer = container(widget::opaque(self.find_bar(at_bottom)))
+                .align_right(Fill)
+                .padding([8, 18]);
+            let find_layer = if at_bottom {
+                find_layer.align_bottom(Fill)
+            } else {
+                find_layer
+            };
+            layers = layers.push(find_layer);
         }
         let v_scrollbar = scrollbar::EditorScrollbar::new(
             scrollbar::Axis::Vertical,
@@ -456,9 +461,9 @@ impl App {
             }
         };
         if self.config.window.status_bar {
-            let cursor = doc.content.cursor().position;
+            let cursor = doc.content().cursor().position;
             let column = doc
-                .content
+                .content()
                 .line(cursor.line)
                 .map(|l| {
                     let mut end = cursor.column.min(l.text.len());
@@ -476,28 +481,86 @@ impl App {
                     }
                 })
             };
+            let status_btn = |label: String, tip: &'static str, msg: Message| {
+                hint_at(
+                    button(text(label).size(CAPTION).wrapping(text::Wrapping::None))
+                        .padding([2, 6])
+                        .style(move |theme, status| {
+                            let mut style = colors.get(theme).flat(status, false);
+                            if status == button::Status::Active {
+                                style.text_color = colors.get(theme).foreground.scale_alpha(0.75);
+                            }
+                            style
+                        })
+                        .on_press(msg),
+                    tip,
+                    colors,
+                    widget::tooltip::Position::Top,
+                )
+            };
             let ending = match doc.state.line_ending {
                 LineEnding::Lf => "Unix (LF)",
                 LineEnding::Crlf => "Windows (CRLF)",
             };
+            let goto_tip = if cfg!(target_os = "macos") {
+                "Go to line (Cmd+G)"
+            } else {
+                "Go to line (Ctrl+G)"
+            };
+            let words = doc.word_count();
+            let chars = doc.char_count();
+            let words_label = if words == 1 {
+                "1 word".to_owned()
+            } else {
+                format!("{words} words")
+            };
+            let chars_label = if chars == 1 {
+                "1 character".to_owned()
+            } else {
+                format!("{chars} characters")
+            };
+            let mut left_info = row![status_btn(
+                format!("Ln {}, Col {}", cursor.line + 1, column + 1),
+                goto_tip,
+                Message::GoTo,
+            )]
+            .spacing(6)
+            .align_y(iced::Center);
+            if !self.selection.is_empty() {
+                if let Some(selected) = doc.state.content.get(self.selection.clone()) {
+                    let sel_chars = selected.chars().count();
+                    left_info =
+                        left_info.push(text(format!("({sel_chars} selected)")).size(CAPTION));
+                }
+            }
             body = body.push(separator()).push(
                 container(
                     row![
-                        text(format!("Ln {}, Col {}", cursor.line + 1, column + 1)).size(CAPTION),
+                        left_info,
                         space::horizontal(),
                         divider(),
-                        text(format!("{} characters", doc.char_count())).size(CAPTION),
+                        text(words_label).size(CAPTION),
                         divider(),
-                        text(format!("{}%", self.config.appearance.zoom)).size(CAPTION),
+                        text(chars_label).size(CAPTION),
                         divider(),
-                        text(ending).size(CAPTION),
+                        status_btn(
+                            format!("{}%", self.config.appearance.zoom),
+                            "Reset zoom to 100%",
+                            Message::Zoom(100),
+                        ),
+                        divider(),
+                        status_btn(
+                            ending.to_owned(),
+                            "Click to switch line endings (LF / CRLF)",
+                            Message::ToggleLineEnding,
+                        ),
                         divider(),
                         text("UTF-8").size(CAPTION)
                     ]
-                    .spacing(10)
+                    .spacing(8)
                     .align_y(iced::Center),
                 )
-                .padding([3, 12])
+                .padding([2, 10])
                 .width(Fill)
                 .style(move |theme| {
                     let colors = colors.get(theme);
@@ -519,7 +582,7 @@ impl App {
             let titlebar = widget::mouse_area(
                 container(
                     row![
-                        text("RusTXT — ")
+                        text("RusTXT Gabs — ")
                             .size(13.0)
                             .font(bold_font())
                             .style(move |theme| text::Style {
@@ -630,7 +693,7 @@ impl App {
                 base,
                 colors,
                 column![
-                    text("RusTXT").size(30),
+                    text("RusTXT Gabs").size(30),
                     text(format!("Version {VERSION}")),
                     text("A dead simple, recoverable plain text editor."),
                     text("Built with Rust and Iced. MIT license."),
@@ -862,16 +925,26 @@ pub(super) fn hint<'a>(
     description: impl text::IntoFragment<'a>,
     colors: crate::style::Resolver<'a>,
 ) -> Element<'a, Message> {
-    widget::tooltip(
+    hint_at(
         control,
-        text(description).size(UI),
+        description,
+        colors,
         widget::tooltip::Position::Bottom,
     )
-    .delay(Duration::from_millis(450))
-    .gap(6)
-    .padding(8)
-    .style(move |theme| colors.get(theme).tooltip())
-    .into()
+}
+
+pub(super) fn hint_at<'a>(
+    control: impl Into<Element<'a, Message>>,
+    description: impl text::IntoFragment<'a>,
+    colors: crate::style::Resolver<'a>,
+    position: widget::tooltip::Position,
+) -> Element<'a, Message> {
+    widget::tooltip(control, text(description).size(UI), position)
+        .delay(Duration::from_millis(450))
+        .gap(6)
+        .padding(8)
+        .style(move |theme| colors.get(theme).tooltip())
+        .into()
 }
 
 fn modal<'a>(

@@ -28,6 +28,15 @@ pub fn watch(
     directories: Vec<PathBuf>,
     on_change: impl Fn() + Send + 'static,
 ) -> Result<ConfigWatcher, String> {
+    watch_with_quiet_period(directories, QUIET_PERIOD, on_change)
+}
+
+/// Watch `directories` with a custom burst-coalescing quiet period.
+pub fn watch_with_quiet_period(
+    directories: Vec<PathBuf>,
+    quiet_period: Duration,
+    on_change: impl Fn() + Send + 'static,
+) -> Result<ConfigWatcher, String> {
     let (sender, receiver) = mpsc::channel::<()>();
     let mut watcher = notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
         if result.is_ok() {
@@ -61,7 +70,7 @@ pub fn watch(
                 return;
             }
             loop {
-                match receiver.recv_timeout(QUIET_PERIOD) {
+                match receiver.recv_timeout(quiet_period) {
                     Ok(()) => continue,
                     Err(RecvTimeoutError::Timeout) => break,
                     Err(RecvTimeoutError::Disconnected) => return,

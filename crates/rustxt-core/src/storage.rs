@@ -308,6 +308,17 @@ impl Storage {
             .map_err(text)
     }
 
+    /// Execute `f` inside a SQLite transaction, or join an already-open one.
+    pub fn with_transaction<T>(&self, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+        if !self.connection.is_autocommit() {
+            return f();
+        }
+        let transaction = self.connection.unchecked_transaction().map_err(text)?;
+        let result = f()?;
+        transaction.commit().map_err(text)?;
+        Ok(result)
+    }
+
     /// Atomically persist a snapshot and a frontend's associated editor metadata.
     pub fn save_snapshot_with_state(
         &self,
@@ -315,10 +326,10 @@ impl Storage {
         key: &str,
         value: &str,
     ) -> Result<(), String> {
-        let transaction = self.connection.unchecked_transaction().map_err(text)?;
-        self.save_snapshot(document)?;
-        self.set_state(key, value)?;
-        transaction.commit().map_err(text)
+        self.with_transaction(|| {
+            self.save_snapshot(document)?;
+            self.set_state(key, value)
+        })
     }
 
     /// Update only cursor and scroll position; avoids rewriting the content.
@@ -339,50 +350,44 @@ impl Storage {
 
     /// Record which documents are open, in what order, and which is active.
     /// Open documents missing from `order` become "closed for now".
-    pub fn update_layout(&mut self, order: &[String], active_id: &str) -> Result<(), String> {
-        let transaction = self.connection.transaction().map_err(text)?;
-        transaction
-            .execute(
-                "UPDATE documents SET is_open = 0, closed_at = unixepoch() WHERE is_open = 1",
-                [],
-            )
-            .map_err(text)?;
-        for (position, id) in order.iter().enumerate() {
-            transaction
+    pub fn update_layout(&self, order: &[String], active_id: &str) -> Result<(), String> {
+        self.with_transaction(|| {
+            self.connection
                 .execute(
-                    "UPDATE documents SET is_open = 1, closed_at = NULL, tab_position = ?2 WHERE id = ?1",
-                    params![id, position as i64],
+                    "UPDATE documents SET is_open = 0, closed_at = unixepoch() WHERE is_open = 1",
+                    [],
                 )
                 .map_err(text)?;
-        }
-        transaction
-            .execute(
-                "INSERT INTO app_state (key, value) VALUES ('active_id', ?1)
-                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                [active_id],
-            )
-            .map_err(text)?;
-        prune_closed(&transaction)?;
-        transaction.commit().map_err(text)
+            for (position, id) in order.iter().enumerate() {
+                self.connection
+                    .execute(
+                        "UPDATE documents SET is_open = 1, closed_at = NULL, tab_position = ?2 WHERE id = ?1",
+                        params![id, position as i64],
+                    )
+                    .map_err(text)?;
+            }
+            self.set_active_id(active_id)?;
+            prune_closed(&self.connection)
+        })
     }
 
     /// Close a tab. `discard` permanently deletes the recovery snapshot and
     /// any frontend state stored for the document; otherwise the snapshot is
     /// kept so the tab can be reopened.
     pub fn close_document(&self, id: &str, discard: bool) -> Result<(), String> {
-        let transaction = self.connection.unchecked_transaction().map_err(text)?;
-        if discard {
-            delete_document(&transaction, id)?;
-        } else {
-            transaction
-                .execute(
-                    "UPDATE documents SET is_open = 0, closed_at = unixepoch() WHERE id = ?1",
-                    [id],
-                )
-                .map_err(text)?;
-        }
-        prune_closed(&transaction)?;
-        transaction.commit().map_err(text)
+        self.with_transaction(|| {
+            if discard {
+                delete_document(&self.connection, id)?;
+            } else {
+                self.connection
+                    .execute(
+                        "UPDATE documents SET is_open = 0, closed_at = unixepoch() WHERE id = ?1",
+                        [id],
+                    )
+                    .map_err(text)?;
+            }
+            prune_closed(&self.connection)
+        })
     }
 
     pub fn restore_session(&self) -> Result<Session, String> {
@@ -462,6 +467,10 @@ impl Storage {
             )
             .map(drop)
             .map_err(text)
+    }
+
+    pub fn set_active_id(&self, active_id: &str) -> Result<(), String> {
+        self.set_state("active_id", active_id)
     }
 
     /// Bring a closed tab back as the last open tab.
@@ -814,7 +823,7 @@ mod tests {
 
     #[test]
     fn pruning_removes_the_frontend_state_of_pruned_documents() {
-        let (_dir, mut storage) = storage();
+        let (_dir, storage) = storage();
         let mut blank = document("blank", 0);
         blank.content = "  \n".into();
         storage.save_snapshot(&blank).unwrap();
@@ -860,7 +869,7 @@ mod tests {
 
     #[test]
     fn snapshot_round_trips_through_session() {
-        let (_dir, mut storage) = storage();
+        let (_dir, storage) = storage();
         let doc = document("one", 0);
         storage.save_snapshot(&doc).unwrap();
         storage.update_layout(&["one".into()], "one").unwrap();
@@ -871,7 +880,7 @@ mod tests {
 
     #[test]
     fn layout_orders_tabs_and_closes_missing_ones() {
-        let (_dir, mut storage) = storage();
+        let (_dir, storage) = storage();
         for id in ["a", "b", "c"] {
             storage.save_snapshot(&document(id, 0)).unwrap();
         }
@@ -888,7 +897,7 @@ mod tests {
 
     #[test]
     fn close_for_now_keeps_snapshot_and_reopen_restores_it() {
-        let (_dir, mut storage) = storage();
+        let (_dir, storage) = storage();
         storage.save_snapshot(&document("a", 0)).unwrap();
         storage.save_snapshot(&document("b", 1)).unwrap();
         storage

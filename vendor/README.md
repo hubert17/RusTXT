@@ -11,11 +11,13 @@ are included. Workspace `[patch.crates-io]` entries pin the copies reproducibly.
 - Use COSMIC's glyph-aware caret and selection geometry for Arabic/RTL text.
 - Clear an existing selection when `move_to` requests a caret.
 - Expose logical-line/pixel scroll position and restoration after layout.
+- Report resolved word/line selection bounds in `cursor()` so double-click and triple-click selections match `selection_bounds()`.
+- Run `shape_as_needed` eagerly in `move_to` when bounds are known so viewport scroll and selection geometry reflect programmatic jumps before `layout`.
 
 `iced_widget/src/text_editor.rs`:
 
-- Expose the default renderer's scroll position through `Content` so RusTXT can
-  preserve viewports across tab switches and restarts.
+- Expose the default renderer's scroll position and `selection_top_y` through `Content` so RusTXT can
+  preserve viewports across tab switches and restarts and detect overlap with overlays.
 
 Regression tests live in `crates/rustxt-iced/src/document.rs`. Re-evaluate these
 patches when updating Iced; do not drop them without running those tests and the
