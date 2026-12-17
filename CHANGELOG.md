@@ -7,6 +7,22 @@ accompany each GitHub Release live in `docs/releases/<version>.md`.
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-18
+
+### Added
+
+- Full-height **Left** tab sidebar with an 8 px overflow bottom fade, paired with a single-line responsive status bar inside the editor pane that progressively hides lower-priority right items when narrow.
+- Notepad-style attached **Top** folder tabs with reversed surface colors matching the menu bar/editor below, `<` / `>` strip scroll chevrons on overflow, `Ctrl+PageUp` / `Ctrl+PageDown` tab cycling, and automatic reveal of off-screen active tabs on editor clicks, cursor moves, typing, and cross-tab Find.
+- Scrollable menus and bottom-clamped submenus for short windows, with O(1) menu height computation.
+
+### Changed
+
+- Restored window title bar prefix to `RusTXT` and updated the About dialog heading to `RusTXT fork by Gabs`.
+
+### Fixed
+
+- Opening menus or dialogs no longer resets Top or Left tab scroll positions back to zero.
+
 ## [0.7.3] - 2026-12-18
 
 ### Added

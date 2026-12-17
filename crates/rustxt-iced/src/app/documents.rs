@@ -21,6 +21,31 @@ const INBOX_INTERVAL: Duration = Duration::from_secs(1);
 const DEBOUNCE: Duration = Duration::from_millis(400);
 const PRINT_MAX_AGE: Duration = Duration::from_secs(60 * 60);
 const SAVE_NAME_MAX_CHARS: usize = 32;
+pub(super) const TOP_TAB_WIDTH: f32 = 216.0;
+pub(super) const TOP_TAB_SPACING: f32 = 4.0;
+
+pub(super) fn top_tabs_layout(
+    tab_count: usize,
+    window_width: f32,
+    menu_bar: bool,
+) -> (bool, f32, f32) {
+    let right_controls = if menu_bar {
+        36.0 + 4.0 + 30.0
+    } else {
+        36.0 + 4.0 + 30.0 + 4.0 + 30.0
+    };
+    let base_viewport = (window_width - 12.0 - right_controls - 4.0).max(1.0);
+    let content_width =
+        tab_count as f32 * TOP_TAB_WIDTH + tab_count.saturating_sub(1) as f32 * TOP_TAB_SPACING;
+    let overflows = content_width > base_viewport + 1.0;
+    let viewport_width = if overflows {
+        (base_viewport - 2.0 * (28.0 + 4.0)).max(1.0)
+    } else {
+        base_viewport
+    };
+    let max_scroll_x = (content_width - viewport_width).max(0.0);
+    (overflows, viewport_width, max_scroll_x)
+}
 
 fn is_windows_reserved_name(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or("").to_ascii_uppercase();
@@ -376,7 +401,7 @@ impl App {
                 self.new_document();
                 let result = self.persist();
                 self.report(result);
-                return operation::focus(EDITOR);
+                return Task::batch([operation::focus(EDITOR), self.scroll_active_tab_into_view()]);
             }
             Message::Open => {
                 self.close_menus();
@@ -456,7 +481,7 @@ impl App {
                 }
                 self.close_menus();
                 self.refresh_search();
-                return operation::focus(EDITOR);
+                return Task::batch([operation::focus(EDITOR), self.scroll_active_tab_into_view()]);
             }
             Message::ReorderTab(from, to) => {
                 self.reorder_tab(from, to);
@@ -479,6 +504,21 @@ impl App {
                     ),
                 };
                 return operation::scroll_by(id, offset);
+            }
+            Message::TopTabsScroll(x) => self.top_tabs_scroll_x = x,
+            Message::TopTabsScrollStep(dir) => {
+                let (_, _, max_scroll_x) = top_tabs_layout(
+                    self.docs.len(),
+                    self.window_size.width,
+                    self.config.window.menu_bar,
+                );
+                let step = TOP_TAB_WIDTH + TOP_TAB_SPACING;
+                let next = (self.top_tabs_scroll_x + dir as f32 * step).clamp(0.0, max_scroll_x);
+                self.top_tabs_scroll_x = next;
+                return operation::scroll_to(
+                    super::TOP_TABS_SCROLL,
+                    operation::AbsoluteOffset { x: next, y: 0.0 },
+                );
             }
             Message::Close(index) => {
                 if index >= self.docs.len() {
@@ -589,7 +629,7 @@ impl App {
                     Err(error) => self.error = Some(error),
                     _ => {}
                 }
-                return operation::focus(EDITOR);
+                return Task::batch([operation::focus(EDITOR), self.scroll_active_tab_into_view()]);
             }
             Message::Discard => {
                 self.close_menus();
@@ -641,6 +681,7 @@ impl App {
                 self.sidebar_width = super::DEFAULT_SIDEBAR_WIDTH;
                 self.layout_dirty = Some(Instant::now());
             }
+            Message::SidebarScroll(y) => self.sidebar_scroll_y = y,
             Message::DragWindow => return window::oldest().and_then(window::drag),
             Message::MaximizeWindow => return window::oldest().and_then(window::toggle_maximize),
             Message::Window(window::Event::Resized(size)) => {
@@ -677,10 +718,14 @@ impl App {
                         return Task::none();
                     }
                 }
+                let reveal_tab = !matches!(action, text_editor::Action::Scroll { .. });
                 let edits = action.is_edit();
                 self.doc_mut().action(action);
                 if edits {
                     self.refresh_search();
+                }
+                if reveal_tab {
+                    return self.scroll_active_tab_into_view();
                 }
             }
             Message::ScrollVertical(fraction) => {
@@ -700,7 +745,7 @@ impl App {
                 self.close_menus();
                 self.doc_mut().undo(redo);
                 self.refresh_search();
-                return operation::focus(EDITOR);
+                return Task::batch([operation::focus(EDITOR), self.scroll_active_tab_into_view()]);
             }
             Message::Copy(cut) => {
                 self.close_menus();
@@ -723,26 +768,26 @@ impl App {
                     self.doc_mut().replace(range, &files::normalize(&value));
                     self.refresh_search();
                 }
-                return operation::focus(EDITOR);
+                return Task::batch([operation::focus(EDITOR), self.scroll_active_tab_into_view()]);
             }
             Message::SelectAll => {
                 self.close_menus();
                 self.doc_mut().action(text_editor::Action::SelectAll);
-                return operation::focus(EDITOR);
+                return Task::batch([operation::focus(EDITOR), self.scroll_active_tab_into_view()]);
             }
             Message::Delete => {
                 self.close_menus();
                 self.doc_mut()
                     .action(text_editor::Action::Edit(text_editor::Edit::Delete));
                 self.refresh_search();
-                return operation::focus(EDITOR);
+                return Task::batch([operation::focus(EDITOR), self.scroll_active_tab_into_view()]);
             }
             Message::Date => {
                 self.close_menus();
                 let value = chrono::Local::now().format("%H:%M %Y-%m-%d").to_string();
                 let range = self.doc().selected_range();
                 self.doc_mut().replace(range, &value);
-                return operation::focus(EDITOR);
+                return Task::batch([operation::focus(EDITOR), self.scroll_active_tab_into_view()]);
             }
             Message::ToggleLineEnding => {
                 self.doc_mut().toggle_line_ending();
@@ -761,6 +806,70 @@ impl App {
                 .map_or(Ok(()), |d| self.storage.set_active_id(&d.state.id))
         });
         self.report(result);
+    }
+
+    pub(super) fn scroll_active_tab_into_view(&mut self) -> Task<Message> {
+        if self.docs.is_empty() {
+            return Task::none();
+        }
+        match self.config.window.tab_position {
+            config::TabPosition::Top => {
+                let (overflows, viewport_w, max_scroll_x) = top_tabs_layout(
+                    self.docs.len(),
+                    self.window_size.width,
+                    self.config.window.menu_bar,
+                );
+                if !overflows {
+                    self.top_tabs_scroll_x = 0.0;
+                    return Task::none();
+                }
+                let tab_left = self.active as f32 * (TOP_TAB_WIDTH + TOP_TAB_SPACING);
+                let tab_right = tab_left + TOP_TAB_WIDTH;
+                let current = self.top_tabs_scroll_x.clamp(0.0, max_scroll_x);
+                let next = if tab_left < current {
+                    tab_left.clamp(0.0, max_scroll_x)
+                } else if tab_right > current + viewport_w {
+                    (tab_right - viewport_w).clamp(0.0, max_scroll_x)
+                } else {
+                    return Task::none();
+                };
+                self.top_tabs_scroll_x = next;
+                operation::scroll_to(
+                    super::TOP_TABS_SCROLL,
+                    operation::AbsoluteOffset { x: next, y: 0.0 },
+                )
+            }
+            config::TabPosition::Left => {
+                let slot = self
+                    .docs
+                    .len()
+                    .saturating_sub(1)
+                    .saturating_sub(self.active);
+                let tab_top = 6.0 + slot as f32 * 38.0;
+                let tab_bottom = tab_top + 34.0;
+                let viewport_h = (self.window_size.height - self.titlebar_height() - 47.0).max(0.0);
+                if viewport_h <= 0.0 {
+                    return Task::none();
+                }
+                let content_h = 12.0
+                    + self.docs.len() as f32 * 34.0
+                    + self.docs.len().saturating_sub(1) as f32 * 4.0;
+                let max_y = (content_h - viewport_h).max(0.0);
+                let current = self.sidebar_scroll_y.clamp(0.0, max_y);
+                let next = if tab_top < current {
+                    (tab_top - 6.0).clamp(0.0, max_y)
+                } else if tab_bottom > current + viewport_h {
+                    (tab_bottom + 6.0 - viewport_h).clamp(0.0, max_y)
+                } else {
+                    return Task::none();
+                };
+                self.sidebar_scroll_y = next;
+                operation::scroll_to(
+                    super::LEFT_TABS_SCROLL,
+                    operation::AbsoluteOffset { x: 0.0, y: next },
+                )
+            }
+        }
     }
 
     fn reload_config(&mut self) {
@@ -1271,5 +1380,51 @@ pub(in crate::app) mod tests {
 
         let _ = app.update(Message::Dismiss);
         assert!(!app.find_open, "second Escape closes the find bar");
+    }
+
+    #[test]
+    fn top_tabs_layout_detects_overflow_and_scroll_bounds() {
+        let (overflows, _, max_scroll) = top_tabs_layout(3, 780.0, true);
+        assert!(!overflows);
+        assert_eq!(max_scroll, 0.0);
+
+        let (overflows, viewport_w, max_scroll) = top_tabs_layout(6, 780.0, true);
+        assert!(overflows);
+        assert!(viewport_w > 500.0);
+        assert!(max_scroll > 500.0);
+    }
+
+    #[test]
+    fn editor_click_and_typing_reveal_scrolled_away_active_tab_but_scroll_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = test_app(dir.path());
+        for _ in 0..7 {
+            let _ = app.update(Message::New);
+        }
+        let _ = app.update(Message::TabPosition("top".into()));
+        let _ = app.update(Message::Select(0));
+        let _ = app.update(Message::TopTabsScroll(500.0));
+        assert_eq!(app.top_tabs_scroll_x, 500.0);
+
+        let _ = app.update(Message::Action(text_editor::Action::Scroll { lines: 3 }));
+        assert_eq!(app.top_tabs_scroll_x, 500.0);
+
+        let _ = app.update(Message::Action(text_editor::Action::Click(
+            iced::Point::new(10.0, 10.0),
+        )));
+        assert_eq!(app.top_tabs_scroll_x, 0.0);
+
+        for _ in 0..12 {
+            let _ = app.update(Message::New);
+        }
+        let _ = app.update(Message::TabPosition("left".into()));
+        let _ = app.update(Message::Select(0));
+        let _ = app.update(Message::SidebarScroll(0.0));
+        assert_eq!(app.sidebar_scroll_y, 0.0);
+
+        let _ = app.update(Message::Action(text_editor::Action::Edit(
+            text_editor::Edit::Insert('a'),
+        )));
+        assert!(app.sidebar_scroll_y > 0.0);
     }
 }

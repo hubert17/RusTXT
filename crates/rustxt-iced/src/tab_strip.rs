@@ -207,6 +207,7 @@ pub struct TabStrip<'a, Message> {
     axis: Axis,
     spacing: f32,
     padding: Padding,
+    menu_bar: bool,
     metas: Vec<TabMeta>,
     children: Vec<Element<'a, Message>>,
     colors: Resolver<'a>,
@@ -229,6 +230,7 @@ impl<'a, Message> TabStrip<'a, Message> {
             axis,
             spacing: 4.0,
             padding: Padding::ZERO,
+            menu_bar: false,
             metas: Vec::new(),
             children: Vec::new(),
             colors,
@@ -246,6 +248,11 @@ impl<'a, Message> TabStrip<'a, Message> {
 
     pub fn padding(mut self, padding: impl Into<Padding>) -> Self {
         self.padding = padding.into();
+        self
+    }
+
+    pub fn menu_bar(mut self, menu_bar: bool) -> Self {
+        self.menu_bar = menu_bar;
         self
     }
 
@@ -918,7 +925,10 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for TabStrip<'_, Message> {
             } else {
                 button::Status::Active
             };
-            let btn_style = colors.flat(status, meta.selected);
+            let btn_style = match self.axis {
+                Axis::Horizontal => colors.top_tab_style(status, meta.selected, self.menu_bar),
+                Axis::Vertical => colors.flat(status, meta.selected),
+            };
             let child_cursor = if is_dragging {
                 mouse::Cursor::Unavailable
             } else {
@@ -959,6 +969,34 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for TabStrip<'_, Message> {
                     &child_viewport,
                 );
             });
+
+            if self.axis == Axis::Horizontal && slot + 1 < self.metas.len() {
+                let next_selected = self.metas[slot + 1].selected;
+                let next_hovered = state.hovered_slot == Some(slot + 1);
+                let active_pair = meta.selected
+                    || next_selected
+                    || status == button::Status::Hovered
+                    || next_hovered
+                    || dragging_slot.is_some_and(|(src, _)| src == slot || src == slot + 1);
+                if !active_pair && off.abs() < 0.5 {
+                    let div_x = bounds.x + bounds.width + (self.spacing - 1.0) * 0.5;
+                    let div_h = 18.0f32.min(bounds.height);
+                    renderer.fill_quad(
+                        Quad {
+                            bounds: Rectangle {
+                                x: div_x,
+                                y: bounds.y + (bounds.height - div_h) * 0.5,
+                                width: 1.0,
+                                height: div_h,
+                            },
+                            border: iced::Border::default(),
+                            shadow: Shadow::default(),
+                            snap: true,
+                        },
+                        colors.border.scale_alpha(0.75),
+                    );
+                }
+            }
         }
 
         if let Some((source_slot, drag_pos)) = dragging_slot {
@@ -970,7 +1008,12 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for TabStrip<'_, Message> {
                 let bounds = child_layout.bounds();
                 let base_origin = self.axis.coord(bounds.position());
                 let translation = self.axis.vector(drag_pos - base_origin);
-                let mut btn_style = colors.flat(button::Status::Pressed, true);
+                let mut btn_style = match self.axis {
+                    Axis::Horizontal => {
+                        colors.top_tab_style(button::Status::Pressed, true, self.menu_bar)
+                    }
+                    Axis::Vertical => colors.flat(button::Status::Pressed, true),
+                };
                 btn_style.border.color = colors.border.scale_alpha(0.6);
                 btn_style.border.width = 1.0;
                 btn_style.shadow = Shadow {

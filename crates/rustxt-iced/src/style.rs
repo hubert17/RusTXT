@@ -206,4 +206,95 @@ impl Colors {
             ..Default::default()
         }
     }
+    pub fn top_tab_strip_bg(self) -> Color {
+        if self.background.r + self.background.g + self.background.b >= 1.5 {
+            self.tab
+        } else {
+            blend(self.background, Color::BLACK, 0.35)
+        }
+    }
+    pub fn top_tab_active_bg(self, menu_bar: bool) -> Color {
+        if menu_bar {
+            self.chrome
+        } else {
+            self.background
+        }
+    }
+    pub fn top_tab_style(
+        self,
+        status: button::Status,
+        selected: bool,
+        menu_bar: bool,
+    ) -> button::Style {
+        let strip_bg = self.top_tab_strip_bg();
+        let active_bg = self.top_tab_active_bg(menu_bar);
+        let background = match status {
+            _ if selected => Some(active_bg.into()),
+            button::Status::Pressed => Some(blend(strip_bg, active_bg, 0.7).into()),
+            button::Status::Hovered => Some(blend(strip_bg, active_bg, 0.45).into()),
+            _ => None,
+        };
+        let text_color =
+            if selected || matches!(status, button::Status::Hovered | button::Status::Pressed) {
+                self.foreground
+            } else {
+                self.foreground.scale_alpha(0.75)
+            };
+        button::Style {
+            background,
+            text_color,
+            border: Border {
+                radius: iced::border::Radius {
+                    top_left: 8.0,
+                    top_right: 8.0,
+                    bottom_right: 0.0,
+                    bottom_left: 0.0,
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+    pub fn strip_button(self, status: button::Status, selected: bool) -> button::Style {
+        let strip_bg = self.top_tab_strip_bg();
+        let background = match status {
+            button::Status::Pressed => {
+                Some(Background::Color(blend(strip_bg, self.foreground, 0.14)))
+            }
+            button::Status::Hovered => {
+                Some(Background::Color(blend(strip_bg, self.foreground, 0.08)))
+            }
+            _ if selected => Some(Background::Color(blend(strip_bg, self.foreground, 0.08))),
+            _ => None,
+        };
+        button::Style {
+            background,
+            text_color: if status == button::Status::Disabled {
+                self.muted.scale_alpha(0.6)
+            } else {
+                self.foreground
+            },
+            border: Border {
+                radius: 8.0.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn top_tab_colors_reverse_active_and_strip_surfaces() {
+        for theme in [Theme::Light, Theme::Dark] {
+            let colors = Colors::new(&theme, None);
+            assert_eq!(colors.top_tab_active_bg(true), colors.chrome);
+            assert_eq!(colors.top_tab_active_bg(false), colors.background);
+            assert_ne!(colors.top_tab_strip_bg(), colors.top_tab_active_bg(true));
+            assert_ne!(colors.top_tab_strip_bg(), colors.top_tab_active_bg(false));
+        }
+    }
 }

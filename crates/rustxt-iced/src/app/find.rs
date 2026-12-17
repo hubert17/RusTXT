@@ -126,7 +126,7 @@ impl App {
                 {
                     self.doc_mut().select(range);
                 }
-                return operation::focus(EDITOR);
+                return Task::batch([operation::focus(EDITOR), self.scroll_active_tab_into_view()]);
             }
             Message::Replace => {
                 if self.search_stale {

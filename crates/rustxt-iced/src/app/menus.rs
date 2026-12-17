@@ -106,10 +106,8 @@ impl App {
             })
             .into()
     }
-    pub(super) fn menu_panel(&self, menu: Menu) -> Element<'_, Message> {
-        let colors = self.colors();
-        let doc = self.doc();
-        let entries = match menu {
+    fn menu_entries(&self, menu: Menu) -> Vec<(&str, &'static str, Message)> {
+        match menu {
             Menu::File => vec![
                 ("New tab", "Ctrl+N", Message::New),
                 ("Open…", "Ctrl+O", Message::Open),
@@ -180,7 +178,28 @@ impl App {
                     )
                 })
                 .collect(),
-        };
+        }
+    }
+    pub(super) fn menu_natural_height(&self, menu: Menu) -> f32 {
+        match menu {
+            Menu::File => 12.0 + 11.0 * 32.0 + 4.0 * 13.0,
+            Menu::Edit => 12.0 + 13.0 * 32.0 + 3.0 * 13.0,
+            Menu::View => 12.0 + 3.0 * 32.0 + 1.0 * 13.0,
+            Menu::Settings => 12.0 + 2.0 * 32.0 + 1.0 * 13.0,
+            Menu::Zoom => 12.0 + 3.0 * 32.0,
+            Menu::Recent => {
+                if self.closed.is_empty() {
+                    36.0
+                } else {
+                    12.0 + self.closed.len() as f32 * 32.0
+                }
+            }
+        }
+    }
+    pub(super) fn menu_panel(&self, menu: Menu, max_height: f32) -> Element<'_, Message> {
+        let colors = self.colors();
+        let doc = self.doc();
+        let entries = self.menu_entries(menu);
         let mut items = column![];
         for (name, shortcut, message) in entries {
             if name.is_empty() {
@@ -279,9 +298,17 @@ impl App {
         if menu == Menu::Recent && self.closed.is_empty() {
             items = items.push(text("No recently closed tabs").size(UI));
         }
-        container(items)
+        let list = widget::scrollable(items)
+            .direction(widget::scrollable::Direction::Vertical(
+                widget::scrollable::Scrollbar::new()
+                    .width(4)
+                    .scroller_width(4),
+            ))
+            .height(iced::Length::Shrink);
+        container(list)
             .padding(6)
             .width(menu_width(menu))
+            .max_height(max_height)
             .style(move |theme| {
                 let colors = colors.get(theme);
                 container::Style {
@@ -352,6 +379,8 @@ pub(super) fn shortcut(key: Key<&str>, modifiers: keyboard::Modifiers) -> Option
         Key::Named(Named::F5) => Some(Message::Date),
         Key::Named(Named::F10) => Some(Message::Menu(Menu::File)),
         Key::Named(Named::Tab) if modifiers.control() => Some(Message::NextTab(modifiers.shift())),
+        Key::Named(Named::PageUp) if modifiers.control() => Some(Message::NextTab(true)),
+        Key::Named(Named::PageDown) if modifiers.control() => Some(Message::NextTab(false)),
         Key::Character(character)
             if modifiers.alt() && !modifiers.command() && !modifiers.control() =>
         {
@@ -395,6 +424,14 @@ mod tests {
             shortcut(Key::Named(Named::F3), keyboard::Modifiers::SHIFT),
             Some(Message::FindNext(true))
         ));
+        assert!(matches!(
+            shortcut(Key::Named(Named::PageUp), keyboard::Modifiers::CTRL),
+            Some(Message::NextTab(true))
+        ));
+        assert!(matches!(
+            shortcut(Key::Named(Named::PageDown), keyboard::Modifiers::CTRL),
+            Some(Message::NextTab(false))
+        ));
         assert!(shortcut(Key::Character("q"), keyboard::Modifiers::empty()).is_none());
     }
 
@@ -436,5 +473,44 @@ mod tests {
         assert!(menu_width(Menu::View) >= 170.0);
         assert!(menu_width(Menu::File) >= 280.0);
         assert!(menu_width(Menu::Edit) >= 220.0);
+    }
+
+    #[test]
+    fn menu_natural_height_matches_menu_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = crate::app::documents::tests::test_app(dir.path());
+        let expected_from_entries = |app: &App, menu: Menu| {
+            let entries = app.menu_entries(menu);
+            if entries.is_empty() && menu == Menu::Recent {
+                return 36.0;
+            }
+            12.0 + entries
+                .iter()
+                .map(|(name, _, _)| if name.is_empty() { 13.0 } else { 32.0 })
+                .sum::<f32>()
+        };
+        for menu in [
+            Menu::File,
+            Menu::Edit,
+            Menu::View,
+            Menu::Settings,
+            Menu::Zoom,
+            Menu::Recent,
+        ] {
+            assert_eq!(
+                app.menu_natural_height(menu),
+                expected_from_entries(&app, menu)
+            );
+        }
+
+        // Verify non-empty Recent closed tabs as well.
+        app.doc_mut().replace(0..0, "closed note");
+        let _ = app.update(Message::New);
+        let _ = app.update(Message::Close(0));
+        assert!(!app.closed.is_empty());
+        assert_eq!(
+            app.menu_natural_height(Menu::Recent),
+            expected_from_entries(&app, Menu::Recent)
+        );
     }
 }

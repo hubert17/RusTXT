@@ -230,6 +230,8 @@ pub struct App {
     window_size: iced::Size,
     sidebar_width: f32,
     sidebar_dragging: bool,
+    sidebar_scroll_y: f32,
+    top_tabs_scroll_x: f32,
     tab_dragging: bool,
     modifiers: keyboard::Modifiers,
     association_status: crate::associations::AssociationStatus,
@@ -357,6 +359,8 @@ impl App {
             window_size,
             sidebar_width,
             sidebar_dragging: false,
+            sidebar_scroll_y: 0.0,
+            top_tabs_scroll_x: 0.0,
             tab_dragging: false,
             modifiers: keyboard::Modifiers::default(),
             association_status: crate::associations::initial_status(),
@@ -408,9 +412,9 @@ impl App {
     fn title(&self) -> String {
         let doc = self.document_title();
         if doc.is_empty() {
-            "RusTXT Gabs".into()
+            "RusTXT".into()
         } else {
-            format!("RusTXT Gabs — {doc}")
+            format!("RusTXT — {doc}")
         }
     }
     fn theme(&self) -> Option<Theme> {
@@ -584,6 +588,9 @@ impl App {
             | Message::SidebarResize(_)
             | Message::SidebarResizeEnd
             | Message::SidebarResizeReset
+            | Message::SidebarScroll(_)
+            | Message::TopTabsScroll(_)
+            | Message::TopTabsScrollStep(_)
             | Message::DragWindow
             | Message::MaximizeWindow
             | Message::Window(_) => self.update_documents(message),
@@ -834,23 +841,23 @@ mod tests {
     fn window_title_shows_app_name_prefix_dirty_marker_and_preview() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = crate::app::documents::tests::test_app(dir.path());
-        assert_eq!(app.title(), "RusTXT Gabs — Untitled 1");
+        assert_eq!(app.title(), "RusTXT — Untitled 1");
 
         app.doc_mut().replace(0..0, "\n  First note line");
-        assert_eq!(app.title(), "RusTXT Gabs — *First note line");
+        assert_eq!(app.title(), "RusTXT — *First note line");
 
         let long = "a".repeat(60);
         let len = app.doc().state.content.len();
         app.doc_mut().replace(0..len, &long);
-        assert_eq!(app.title(), format!("RusTXT Gabs — *{}…", "a".repeat(48)));
+        assert_eq!(app.title(), format!("RusTXT — *{}…", "a".repeat(48)));
 
         let file = dir.path().join("readme.md");
         std::fs::write(&file, "# Hello").unwrap();
         app.open_path(file);
-        assert_eq!(app.title(), "RusTXT Gabs — readme.md");
+        assert_eq!(app.title(), "RusTXT — readme.md");
 
         app.doc_mut().replace(0..0, "edit ");
-        assert_eq!(app.title(), "RusTXT Gabs — *readme.md");
+        assert_eq!(app.title(), "RusTXT — *readme.md");
     }
 
     #[test]
