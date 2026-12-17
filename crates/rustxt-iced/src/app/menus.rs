@@ -12,9 +12,9 @@ pub(super) const ROOT_MENU_WIDTH: f32 = 152.0;
 
 pub(super) fn menu_width(menu: Menu) -> f32 {
     match menu {
-        Menu::File => 264.0,
-        Menu::Edit => 204.0,
-        Menu::View => 136.0,
+        Menu::File => 284.0,
+        Menu::Edit => 224.0,
+        Menu::View => 176.0,
         Menu::Settings => 212.0,
         _ => 300.0,
     }
@@ -69,7 +69,10 @@ impl App {
             let selected = self.menu == Some(section);
             let item = button(
                 row![
-                    text(label).size(UI).line_height(iced::Pixels(18.0)),
+                    text(label)
+                        .size(UI)
+                        .line_height(iced::Pixels(18.0))
+                        .wrapping(text::Wrapping::None),
                     space::horizontal(),
                     icon(Icon::Right)
                 ]
@@ -215,8 +218,18 @@ impl App {
                 };
                 contents = contents.push(check);
             }
+            let label = if menu == Menu::Recent {
+                super::truncate_label(name, 34)
+            } else {
+                name.to_owned()
+            };
             contents = contents
-                .push(text(name).size(UI).line_height(iced::Pixels(18.0)))
+                .push(
+                    text(label)
+                        .size(UI)
+                        .line_height(iced::Pixels(18.0))
+                        .wrapping(text::Wrapping::None),
+                )
                 .push(space::horizontal());
             if matches!(message, Message::Submenu(_)) {
                 contents = contents.push(icon(Icon::Right));
@@ -229,6 +242,7 @@ impl App {
                     })
                     .size(UI)
                     .line_height(iced::Pixels(18.0))
+                    .wrapping(text::Wrapping::None)
                     .style(move |theme| text::Style {
                         color: Some(colors.get(theme).foreground.scale_alpha(0.55)),
                     }),
@@ -239,13 +253,14 @@ impl App {
             } else {
                 None
             };
+            let selected = submenu.is_some() && self.submenu == submenu;
             let item = button(contents)
                 .width(Fill)
                 .height(32)
                 .padding([7, 12])
                 .on_press_maybe(enabled.then_some(message))
                 .style(move |theme, status| {
-                    let mut style = colors.get(theme).flat(status, false);
+                    let mut style = colors.get(theme).flat(status, selected);
                     if status == button::Status::Disabled {
                         style.text_color = colors.get(theme).foreground.scale_alpha(0.5);
                     }
@@ -414,5 +429,12 @@ mod tests {
             ),
             Some(Message::SaveAll)
         ));
+    }
+
+    #[test]
+    fn menu_widths_leave_room_for_labels_and_shortcuts() {
+        assert!(menu_width(Menu::View) >= 170.0);
+        assert!(menu_width(Menu::File) >= 280.0);
+        assert!(menu_width(Menu::Edit) >= 220.0);
     }
 }

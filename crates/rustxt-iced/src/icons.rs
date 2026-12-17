@@ -55,3 +55,19 @@ fn icon_with<'a>(kind: Icon, size: f32, weight: f32, hover_weight: Option<f32>) 
             svg::Style { color: Some(color) }
         })
 }
+
+pub fn app_icon() -> Option<iced::window::Icon> {
+    const SIZE: u32 = 64;
+    const RGBA: &[u8] = include_bytes!("../../../data/icons/com.tsubaie.rustxt.rgba");
+    iced::window::icon::from_rgba(RGBA.to_vec(), SIZE, SIZE).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_icon_loads_embedded_rgba() {
+        assert!(app_icon().is_some());
+    }
+}

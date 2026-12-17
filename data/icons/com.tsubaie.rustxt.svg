@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="header-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#D6551E"/>
+      <stop offset="100%" stop-color="#B8410F"/>
+    </linearGradient>
+    <linearGradient id="paper-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#F3F4F6"/>
+    </linearGradient>
+    <linearGradient id="ring-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#842E0D"/>
+      <stop offset="55%" stop-color="#6B2208"/>
+      <stop offset="100%" stop-color="#4E1704"/>
+    </linearGradient>
+    <clipPath id="pad-clip">
+      <rect x="120" y="148" width="784" height="796" rx="140"/>
+    </clipPath>
+  </defs>
+
+  <!-- Clipped notepad body, header band, and ruled lines -->
+  <g clip-path="url(#pad-clip)">
+    <rect x="120" y="148" width="784" height="796" fill="url(#paper-grad)"/>
+    <rect x="120" y="148" width="784" height="208" fill="url(#header-grad)"/>
+    <rect x="120" y="346" width="784" height="12" fill="#9C350C"/>
+    <rect x="120" y="358" width="784" height="16" fill="#000000" opacity="0.05"/>
+  </g>
+
+  <!-- Two clean rounded note lines (50-75% thinner than Windows Notepad) -->
+  <rect x="248" y="546" width="528" height="34" rx="17" fill="#686B72"/>
+  <rect x="248" y="708" width="528" height="34" rx="17" fill="#686B72"/>
+
+  <!-- Crisp dark warm-charcoal outer border stroke -->
+  <rect x="120" y="148" width="784" height="796" rx="140" fill="none" stroke="#3A3736" stroke-width="32"/>
+
+  <!-- Four spring binder punch holes and top loops -->
+  <g>
+    <!-- Loop 1 (cx=290) -->
+    <circle cx="290" cy="214" r="46" fill="#581B06"/>
+    <circle cx="290" cy="218" r="42" fill="none" stroke="#E06B38" stroke-width="4" opacity="0.25"/>
+    <rect x="254" y="76" width="72" height="156" rx="36" fill="url(#ring-grad)" stroke="#3A1204" stroke-width="10"/>
+    <rect x="274" y="94" width="12" height="84" rx="6" fill="#FFFFFF" opacity="0.2"/>
+
+    <!-- Loop 2 (cx=438) -->
+    <circle cx="438" cy="214" r="46" fill="#581B06"/>
+    <circle cx="438" cy="218" r="42" fill="none" stroke="#E06B38" stroke-width="4" opacity="0.25"/>
+    <rect x="402" y="76" width="72" height="156" rx="36" fill="url(#ring-grad)" stroke="#3A1204" stroke-width="10"/>
+    <rect x="422" y="94" width="12" height="84" rx="6" fill="#FFFFFF" opacity="0.2"/>
+
+    <!-- Loop 3 (cx=586) -->
+    <circle cx="586" cy="214" r="46" fill="#581B06"/>
+    <circle cx="586" cy="218" r="42" fill="none" stroke="#E06B38" stroke-width="4" opacity="0.25"/>
+    <rect x="550" y="76" width="72" height="156" rx="36" fill="url(#ring-grad)" stroke="#3A1204" stroke-width="10"/>
+    <rect x="570" y="94" width="12" height="84" rx="6" fill="#FFFFFF" opacity="0.2"/>
+
+    <!-- Loop 4 (cx=734) -->
+    <circle cx="734" cy="214" r="46" fill="#581B06"/>
+    <circle cx="734" cy="218" r="42" fill="none" stroke="#E06B38" stroke-width="4" opacity="0.25"/>
+    <rect x="698" y="76" width="72" height="156" rx="36" fill="url(#ring-grad)" stroke="#3A1204" stroke-width="10"/>
+    <rect x="718" y="94" width="12" height="84" rx="6" fill="#FFFFFF" opacity="0.2"/>
+  </g>
+</svg>

@@ -126,6 +126,7 @@ pub fn run() -> iced::Result {
     .window(window::Settings {
         size: initial_size,
         min_size: Some(iced::Size::new(540.0, 360.0)),
+        icon: crate::icons::app_icon(),
         decorations,
         exit_on_close_request: false,
         #[cfg(target_os = "macos")]

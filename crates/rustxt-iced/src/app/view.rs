@@ -739,9 +739,10 @@ impl App {
                     },
                 ));
                 if let Some(submenu) = self.submenu {
-                    let (x, y) = match submenu {
-                        Menu::Recent => (left + 262.0, menu_top + 70.0),
-                        _ => (left + 134.0, menu_top),
+                    let x = left + super::menus::menu_width(menu) - 2.0;
+                    let y = match submenu {
+                        Menu::Recent => menu_top + 70.0,
+                        _ => menu_top,
                     };
                     layers =
                         layers.push(container(widget::opaque(self.menu_panel(submenu))).padding(
