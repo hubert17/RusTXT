@@ -2,189 +2,155 @@
 
 # RusTXT
 
-A small, recoverable plain text editor built with Rust and Iced for Linux,
-Windows, and macOS.
-
-Linux, Windows, and macOS use the same Iced interface and recovery engine. The
-released app has no GTK dependency.
+Fast, lightweight, recoverable plain text editor built with Rust and Iced for Linux, Windows, and macOS. Uses Iced's CPU `tiny-skia` renderer—no GTK, Electron, GPU, or browser runtime required.
 
 ## Download and install
 
-Get the packages from [the latest release](https://github.com/hubert17/RusTXT/releases/latest) or view the source on [GitHub](https://github.com/hubert17/RusTXT).
+Get prebuilt binaries from [the latest release](https://github.com/hubert17/RusTXT/releases/latest) or build from source below.
 
 | Platform | Download and installation |
 |---|---|
-| Ubuntu / Linux x86_64 | Extract the Linux `.tar.gz` and run `./install.sh`; requires glibc 2.35+ (Ubuntu 22.04+). |
-| Windows x64 | Extract `x86_64-windows.zip` and run `rustxt.exe`. No installer or Visual C++ redistributable required. |
-| Windows ARM64 | Extract `arm64-windows.zip` and run `rustxt.exe`. No installer or Visual C++ redistributable required. |
+| Windows x64 | Extract `x86_64-windows.zip` and run `rustxt.exe` (no installer or VC++ redistributable). |
+| Windows ARM64 | Extract `arm64-windows.zip` and run `rustxt.exe` (no installer or VC++ redistributable). |
 | macOS Apple Silicon | Open `arm64-macos.dmg` and drag `RusTXT.app` to Applications. |
+| Ubuntu / Linux x86_64 | Extract the Linux `.tar.gz` and run `./install.sh` (glibc 2.35+ / Ubuntu 22.04+, XDG portal, X11/Wayland/fontconfig libs). |
 
-Verify downloads with the release's `SHA256SUMS`. macOS bundles are ad-hoc signed,
-not Apple-notarized; macOS may require **System Settings → Privacy & Security →
-Open Anyway**. Windows executables are unsigned. Linux file dialogs need an XDG
-desktop portal and a portal backend for your desktop. The tarball also needs the
-libxkbcommon and libxkbcommon-x11, libwayland-client, libX11 and libX11-xcb,
-libXcursor, libXi, and fontconfig runtime libraries.
-See [SECURITY.md](SECURITY.md) for what the app stores on disk.
+Verify downloads with `SHA256SUMS`. See [SECURITY.md](SECURITY.md) for what RusTXT stores on disk.
+
+### Running unsigned builds
+
+- **macOS** (ad-hoc signed, not Apple-notarized):
+  1. Drag `RusTXT.app` to **Applications** and try opening it once.
+  2. Open **System Settings → Privacy & Security**, scroll to **Security**, and click **Open Anyway**.
+  3. Optional Terminal fallback:
+     ```sh
+     xattr -dr com.apple.quarantine /Applications/RusTXT.app
+     ```
+- **Windows** (unsigned executable):
+  1. Right-click the downloaded `.zip` (before extracting) or extracted `rustxt.exe` and select **Properties**.
+  2. On the **General** tab, check **Unblock** at the bottom, then click **Apply** and **OK**.
+  3. If SmartScreen still prompts on first launch, click **More info → Run anyway**.
+  4. Optional PowerShell fallback:
+     ```powershell
+     Unblock-File .\rustxt.exe
+     ```
 
 ![RusTXT Iced editor](docs/screenshots/iced-editor.png)
 
 ## Features
 
-- Tabs, keyboard shortcuts, file drag and drop, and single-instance file forwarding.
-- Draggable left tab sidebar by default (ordered newest at top to oldest at
-  bottom, with visual `Ctrl+Tab` cycling, double-click divider reset, and
-  session-persisted width) or classic horizontal top tab bar (`window.tab_position`).
-- Live first-line preview labels for untitled/unsaved notes in tabs, tooltips,
-  and the window title (`RusTXT — …`), while saved files display their filename
-  with extension.
-- Instant light/dark theme toggle button built into the tab header/sidebar.
-- Optional hidden menu bar (`window.menu_bar`, hidden by default) with a compact
-  context-style menu button (`⋮`) that expands `File`, `Edit`, `View`, and `Settings`.
-- SQLite recovery snapshots every 250 ms while editing, including unsaved notes.
-- Undo/redo history and cursor/scroll positions restored across restarts.
-- Close a tab and reopen it with Ctrl+Shift+T. Permanent discard requires
-  confirmation and also deletes the note's undo history.
-- Find and replace with match counting, case sensitivity, whole words, and regex captures.
-- Atomic file saves, external-change protection, symlink handling, and CRLF
-  preservation. Lone CR line endings are normalised to LF on load. Files over
-  64 MiB and non-regular files are refused with an error instead of being loaded.
-- Arabic/English editing, Unicode font fallback, word wrap, zoom, and a status bar.
-- System, light, dark, Omarchy, and custom themes; live configuration reloads.
-- Native file dialogs. Printing opens a local print view in the default browser.
-
-The interface uses in-window menus (via the compact `⋮` context menu when the
-menu bar is hidden, or the top bar when enabled). On macOS, command shortcuts
-use Cmd; tab cycling uses Ctrl+Tab. The About dialog links to the GitHub
-repository and latest release page; the app never downloads or replaces its own
-executable.
+- **Fast & lightweight:** Lazy-loaded inactive tabs, viewport-only shaping, incremental word/character counts, event-driven OS watchers with zero idle wakeups, and no GPU/GTK/browser runtime.
+- **Crash-safe recovery:** Automatic SQLite snapshots every 250 ms while editing, preserving unsaved notes, undo/redo history, and cursor/scroll positions across restarts. Reopen closed tabs (`Ctrl+Shift+T`) or discard permanently.
+- **Flexible tabs:** Full-height draggable left sidebar (default) or classic top folder tabs with overflow chevrons, drag-to-reorder, live first-line previews for untitled notes, and automatic active-tab reveal when editing.
+- **Clean editor & scrollbars:** Scrollable `12 px` top padding that glides flush as you scroll, smooth sub-line scrollbars with native arrow cursor, word wrap, `10–500%` zoom, Arabic/RTL support, and system monospace defaults (`Consolas` on Windows).
+- **Adaptive Find & Replace:** Pre-fills from selected text, auto-docks to the bottom when overlapping top matches, and supports **All tabs** search, match counting, case sensitivity, whole words, and regex.
+- **Interactive status bar:** Responsive bar with clickable `Ln, Col` (Go to line), word/character counts, zoom reset, `LF`/`CRLF` toggle, and `UTF-8`.
+- **Minimal chrome & themes:** Compact `⋮` menu (or optional top menu bar), one-click light/dark toggle, system/light/dark/Omarchy/custom themes with live reload, and `.txt` file associations.
+- **Safe file handling:** Atomic writes, external-change detection, single-instance file forwarding, drag-and-drop opening, browser print view, and a 64 MiB file limit.
 
 ## Keyboard shortcuts
 
-On Linux and Windows the command key is Ctrl. On macOS it is Cmd (⌘) for every
-row marked with it; the exceptions are listed explicitly. Letter shortcuts
-also match with Caps Lock on.
+On Linux and Windows the command key is `Ctrl`; on macOS it is `Cmd` (⌘), except tab cycling (`Ctrl`). Letter shortcuts match with Caps Lock on.
 
 | Action | Linux / Windows | macOS |
 |---|---|---|
-| New tab | Ctrl+N or Ctrl+T | Cmd+N or Cmd+T |
-| Open… | Ctrl+O | Cmd+O |
-| Save | Ctrl+S | Cmd+S |
-| Save as… | Ctrl+Shift+S | Cmd+Shift+S |
-| Save all | Ctrl+Alt+S | Cmd+Option+S |
-| Print… | Ctrl+P | Cmd+P |
-| Close tab | Ctrl+W | Cmd+W |
-| Reopen closed tab | Ctrl+Shift+T | Cmd+Shift+T |
-| Exit | Ctrl+Q or Ctrl+Shift+W | Cmd+Q or Cmd+Shift+W |
-| Undo | Ctrl+Z | Cmd+Z |
-| Redo | Ctrl+Y or Ctrl+Shift+Z | Cmd+Y or Cmd+Shift+Z |
-| Cut / Copy / Paste | Ctrl+X / Ctrl+C / Ctrl+V | Cmd+X / Cmd+C / Cmd+V |
-| Select all | Ctrl+A | Cmd+A |
-| Find… | Ctrl+F | Cmd+F |
-| Replace… | Ctrl+H | Cmd+H |
-| Find next / previous | F3 / Shift+F3 | F3 / Shift+F3 |
-| Go to line… | Ctrl+G | Cmd+G |
-| Insert time and date | F5 | F5 |
-| Zoom in | Ctrl++ or Ctrl+= ; Ctrl+mouse wheel | Cmd++ or Cmd+= ; Cmd+mouse wheel |
-| Zoom out | Ctrl+- | Cmd+- |
-| Restore default zoom | Ctrl+0 | Cmd+0 |
-| Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab | Ctrl+Tab / Ctrl+Shift+Tab (Control, not Cmd) |
-| Settings… | Ctrl+, | Cmd+, |
-| Open File / Edit / View / Settings menu | Alt+F / Alt+E / Alt+V / Alt+S | Option+F / Option+E / Option+V / Option+S |
-| Open the File menu | F10 | F10 |
-
-Cut, copy, paste, and select all are the text widget's built-in bindings; every
-other row is handled by the application. Zoom steps are 10 % of the 10–500 %
-range. *About RusTXT* and *Discard changes and close* are menu entries without
-shortcuts.
+| New tab | `Ctrl+N` / `Ctrl+T` | `Cmd+N` / `Cmd+T` |
+| Open… / Save / Save as… | `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` | `Cmd+O` / `Cmd+S` / `Cmd+Shift+S` |
+| Save all / Print… | `Ctrl+Alt+S` / `Ctrl+P` | `Cmd+Option+S` / `Cmd+P` |
+| Close tab / Reopen closed | `Ctrl+W` / `Ctrl+Shift+T` | `Cmd+W` / `Cmd+Shift+T` |
+| Exit | `Ctrl+Q` / `Ctrl+Shift+W` | `Cmd+Q` / `Cmd+Shift+W` |
+| Undo / Redo | `Ctrl+Z` / `Ctrl+Y` (`Ctrl+Shift+Z`) | `Cmd+Z` / `Cmd+Y` (`Cmd+Shift+Z`) |
+| Cut / Copy / Paste / Select all | `Ctrl+X` / `C` / `V` / `A` | `Cmd+X` / `C` / `V` / `A` |
+| Find… / Replace… / Go to line… | `Ctrl+F` / `Ctrl+H` / `Ctrl+G` | `Cmd+F` / `Cmd+H` / `Cmd+G` |
+| Find next / previous | `F3` / `Shift+F3` | `F3` / `Shift+F3` |
+| Insert time and date | `F5` | `F5` |
+| Zoom in / out / reset | `Ctrl++` / `Ctrl+-` / `Ctrl+0` (`Ctrl+wheel`) | `Cmd++` / `Cmd+-` / `Cmd+0` (`Cmd+wheel`) |
+| Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` (`Ctrl+PgDn/PgUp`) | `Ctrl+Tab` / `Ctrl+Shift+Tab` (`Ctrl+PgDn/PgUp`) |
+| Settings… | `Ctrl+,` | `Cmd+,` |
+| Open menus | `F10` or `Alt+F` / `E` / `V` / `S` | `F10` or `Option+F` / `E` / `V` / `S` |
 
 ## Configuration
 
-RusTXT writes a commented `config.toml` on first launch and picks up hand edits
-immediately. It lives at `~/.config/rustxt/config.toml` on Linux and macOS and
-at `%APPDATA%\rustxt\config.toml` on Windows.
+RusTXT writes a commented `config.toml` on first launch and reloads edits live (`~/.config/rustxt/config.toml` on Linux/macOS, `%APPDATA%\rustxt\config.toml` on Windows).
 
 | Key | Default | Allowed |
 |---|---|---|
-| `appearance.theme` | `"auto"` | `"auto"`, `"system"`, `"light"`, `"dark"`, `"omarchy"`, or a custom theme file name |
+| `appearance.theme` | `"auto"` | `"auto"`, `"system"`, `"light"`, `"dark"`, `"omarchy"`, or custom theme name |
 | `appearance.zoom` | `100` | `10`–`500` (percent, clamped) |
 | `editor.word_wrap` | `true` | `true` / `false` |
-| `editor.font` | `""` (system monospace) | one family name and a point size, e.g. `"JetBrains Mono 12"` |
+| `editor.font` | `""` (system monospace) | Single family and size, e.g. `"JetBrains Mono 12"` |
 | `window.status_bar` | `true` | `true` / `false` |
 | `window.menu_bar` | `false` | `true` / `false` |
 | `window.title_bar` | `"auto"` | `"auto"`, `"show"`, `"hide"` |
 | `window.tab_position` | `"left"` | `"left"`, `"top"` |
 
-A comma-separated font family list is not supported: only the first family is
-used. See [docs/configuration.md](docs/configuration.md) for every key, the
-file locations per platform, the `RUSTXT_DATA_DIR` override, and the custom
-theme format.
+See [docs/configuration.md](docs/configuration.md) for all config locations, `RUSTXT_DATA_DIR`, and custom theme TOML keys.
 
-## Build and run
+## Build from source
 
-Use a current stable Rust toolchain:
+Quick run from source (requires a current stable Rust toolchain):
 
 ```sh
-cargo run --release -p rustxt-iced
 cargo run --release -p rustxt-iced -- notes.txt
 ```
 
-Linux needs the usual X11/Wayland and keyboard libraries. On Debian/Ubuntu:
+### Windows (`rustxt.exe`)
+
+Requires the stable Rust MSVC toolchain (`x86_64-pc-windows-msvc` or `aarch64-pc-windows-msvc`) and Visual Studio C++ Build Tools:
+
+```powershell
+cargo build --release --locked -p rustxt-iced
+New-Item -ItemType Directory -Force dist\rustxt | Out-Null
+Copy-Item target\release\rustxt-iced.exe dist\rustxt\rustxt.exe -Force
+```
+
+Builds `dist\rustxt\rustxt.exe` (and `target\release\rustxt-iced.exe`).
+
+### macOS (`RusTXT.app`)
+
+Requires a stable Rust toolchain and Xcode Command Line Tools (`xcode-select --install`):
+
+```sh
+MACOSX_DEPLOYMENT_TARGET=12.0 cargo build --release --locked -p rustxt-iced
+mkdir -p dist/RusTXT.app/Contents/MacOS dist/RusTXT.app/Contents/Resources
+cp target/release/rustxt-iced dist/RusTXT.app/Contents/MacOS/rustxt
+cp packaging/macos/Info.plist dist/RusTXT.app/Contents/
+mkdir -p target/RusTXT.iconset
+for size in 16 32 128 256 512; do
+  sips -z "$size" "$size" data/icons/com.tsubaie.rustxt.png --out "target/RusTXT.iconset/icon_${size}x${size}.png"
+  double=$((size * 2))
+  sips -z "$double" "$double" data/icons/com.tsubaie.rustxt.png --out "target/RusTXT.iconset/icon_${size}x${size}@2x.png"
+done
+iconutil -c icns target/RusTXT.iconset -o dist/RusTXT.app/Contents/Resources/RusTXT.icns
+codesign --force --deep --sign - dist/RusTXT.app
+```
+
+Builds `dist/RusTXT.app` ready to launch or drag to `/Applications`.
+
+### Linux
 
 ```sh
 sudo apt install build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libfontconfig1-dev libx11-dev libx11-xcb1 libxcursor1 libxrandr-dev libxi-dev
+cargo build --release --locked -p rustxt-iced
 ```
 
-File dialogs on Linux use the desktop's XDG portal. No GTK, GPU, or browser
-runtime is required for the editor itself. The renderer is Iced's CPU-based
-`tiny-skia` backend.
-
-Windows uses the MSVC Rust toolchain and Visual Studio C++ build tools. macOS
-uses the Rust toolchain and Xcode command-line tools. CI runs unit tests, renderer
-regressions, and release builds on Ubuntu Linux, Windows (x64 and ARM64), and
-Apple Silicon macOS. Real-window end-to-end editing, recovery, and hover tests run
-on Linux.
-
-## Upgrading from 0.4.x
-
-Releases up to 0.4.1 used a GTK interface. The current app reads the same SQLite
-recovery database and TOML configuration, so notes and settings carry over. Close
-the old version before starting the new one: both write the same database and
-the 0.4.x builds do not take part in the instance lock. To try the new version
-against a separate session first:
-
-```sh
-RUSTXT_DATA_DIR=/tmp/rustxt-review cargo run --release -p rustxt-iced
-```
-
-This changes the recovery location; appearance settings still use the normal
-configuration directory.
-
-Undo history is stored as compact edits with an approximately 8 MiB per-tab
-budget, retaining at least the latest edit. Files remain ordinary UTF-8 text.
+Builds `target/release/rustxt-iced`.
 
 ## Development
 
 ```sh
-make setup        # once per clone: installs the pre-push hook that runs make check
-make check        # formatting, clippy, core/editor tests, renderer regression: the same gates as CI
-make build        # target/release/rustxt-iced
-make e2e          # Linux: Xvfb, xdotool, ImageMagick, Python 3
+make check   # fmt, clippy, core/editor tests, tiny-skia renderer regressions
+make build   # target/release/rustxt-iced
+make e2e     # Linux real-window E2E tests (Xvfb, xdotool, ImageMagick, Python 3)
 ```
 
 ```
 crates/rustxt-core   recovery, safe file writes, configuration, themes
-crates/rustxt-iced   the cross-platform frontend
-vendor/              pinned Iced editor and renderer fixes, documented in vendor/README.md
+crates/rustxt-iced   cross-platform Iced UI
+vendor/              pinned Iced editor and renderer patches (see vendor/README.md)
 ```
 
-The previous GTK frontend was removed in 0.6.0 and lives at git tag `v0.4.1-gtk`
-(`git checkout v0.4.1-gtk`); see [docs/gtk.md](docs/gtk.md).
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the test layers and release
-procedure, [CHANGELOG.md](CHANGELOG.md) for what changed, and the
-[migration and footprint report](docs/iced-migration.md) for measurements,
-validation, and platform limits.
+See [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md), and [vendor/README.md](vendor/README.md) for details.
 
 ## License
 
