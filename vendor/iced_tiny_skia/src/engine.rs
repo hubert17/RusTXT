@@ -400,13 +400,6 @@ impl Engine {
                     return;
                 };
 
-                let physical_bounds =
-                    Rectangle::new(*position, editor.bounds) * transformation;
-
-                if !clip_bounds.intersects(&physical_bounds) {
-                    return;
-                }
-
                 // Always clip: with a pixel scroll offset, COSMIC lays out the partially
                 // visible first/last lines beyond `editor.bounds`. Unclipped, they paint
                 // over the padding and neighbouring widgets, and partial redraws that do

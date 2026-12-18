@@ -18,9 +18,16 @@ pub enum Axis {
     Horizontal,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct DragSession {
+    grab_offset: f32,
+    thumb_len: f32,
+    last_fraction: f32,
+}
+
 #[derive(Default)]
 struct DragState {
-    grab_offset: Option<f32>,
+    drag: Option<DragSession>,
 }
 
 /// Computes `(start_px, len_px)` in track-local coordinates, or `None` when
@@ -49,6 +56,10 @@ pub fn thumb_geometry(
 fn pointer_fraction(pos: f32, grab_offset: f32, thumb_len: f32, track_len: f32) -> f32 {
     let range = (track_len - TRACK_PADDING * 2.0 - thumb_len).max(1.0);
     ((pos - grab_offset - TRACK_PADDING) / range).clamp(0.0, 1.0)
+}
+
+fn should_publish_drag_fraction(last: f32, next: f32) -> bool {
+    (next - last).abs() > 1e-4 || (next == 0.0 && last != 0.0) || (next == 1.0 && last != 1.0)
 }
 
 pub fn corner_style(colors: Colors) -> iced::widget::container::Style {
@@ -196,7 +207,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorScrollbar<'_, Mes
 
         if let Some(thumb) = self.thumb_rect(bounds) {
             let drag = tree.state.downcast_ref::<DragState>();
-            let alpha = if drag.grab_offset.is_some() {
+            let alpha = if drag.drag.is_some() {
                 0.62
             } else if cursor.is_over(thumb) {
                 0.45
@@ -233,7 +244,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorScrollbar<'_, Mes
 
         match event {
             Event::Window(window::Event::Unfocused) => {
-                if state.grab_offset.take().is_some() {
+                if state.drag.take().is_some() {
                     shell.request_redraw();
                 }
             }
@@ -247,37 +258,45 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorScrollbar<'_, Mes
                             Axis::Vertical => pos.y,
                             Axis::Horizontal => pos.x,
                         };
-                        let grab = if coord >= start && coord <= start + len {
-                            coord - start
+                        let (grab, last_fraction) = if coord >= start && coord <= start + len {
+                            let grab = coord - start;
+                            (grab, pointer_fraction(coord, grab, len, track_len))
                         } else {
                             let centered = len * 0.5;
                             let fraction = pointer_fraction(coord, centered, len, track_len);
                             shell.publish((self.on_scroll_to)(fraction));
-                            centered
+                            (centered, fraction)
                         };
-                        state.grab_offset = Some(grab);
+                        state.drag = Some(DragSession {
+                            grab_offset: grab,
+                            thumb_len: len,
+                            last_fraction,
+                        });
                         shell.request_redraw();
                         shell.capture_event();
                     }
                 }
             }
             Event::Mouse(mouse::Event::CursorMoved { .. }) => {
-                if let Some(grab) = state.grab_offset {
+                if let Some(drag) = state.drag.as_mut() {
                     if let Some(point) = cursor.position() {
-                        let track_len = self.track_len(bounds);
-                        if let Some((_, len)) =
-                            thumb_geometry(self.offset, self.viewport, self.content, track_len)
-                        {
-                            let coord = self.axis_coord(point, bounds);
-                            let fraction = pointer_fraction(coord, grab, len, track_len);
+                        let coord = self.axis_coord(point, bounds);
+                        let fraction = pointer_fraction(
+                            coord,
+                            drag.grab_offset,
+                            drag.thumb_len,
+                            self.track_len(bounds),
+                        );
+                        if should_publish_drag_fraction(drag.last_fraction, fraction) {
+                            drag.last_fraction = fraction;
                             shell.publish((self.on_scroll_to)(fraction));
-                            shell.capture_event();
                         }
+                        shell.capture_event();
                     }
                 }
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-                if state.grab_offset.take().is_some() {
+                if state.drag.take().is_some() {
                     shell.request_redraw();
                     shell.capture_event();
                 }
@@ -315,21 +334,12 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorScrollbar<'_, Mes
 
     fn mouse_interaction(
         &self,
-        tree: &Tree,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
+        _tree: &Tree,
+        _layout: Layout<'_>,
+        _cursor: mouse::Cursor,
         _viewport: &Rectangle,
         _renderer: &iced::Renderer,
     ) -> mouse::Interaction {
-        let state = tree.state.downcast_ref::<DragState>();
-        if state.grab_offset.is_some() {
-            return mouse::Interaction::Grabbing;
-        }
-        if let Some(thumb) = self.thumb_rect(layout.bounds()) {
-            if cursor.is_over(thumb) {
-                return mouse::Interaction::Pointer;
-            }
-        }
         mouse::Interaction::None
     }
 }
@@ -360,5 +370,24 @@ mod tests {
 
         let (_, min_len) = thumb_geometry(0.0, 1.0, 10000.0, 400.0).unwrap();
         assert_eq!(min_len, MIN_THUMB_LENGTH);
+    }
+
+    #[test]
+    fn drag_fraction_is_monotonic_with_frozen_thumb_len() {
+        let track_len = 400.0;
+        let thumb_len = 48.0;
+        let grab_offset = 16.0;
+        let mut prev = 0.0_f32;
+        for step in 0..=40 {
+            let pos = step as f32 * 10.0;
+            let next = pointer_fraction(pos, grab_offset, thumb_len, track_len);
+            assert!(next >= prev && (0.0..=1.0).contains(&next));
+            prev = next;
+        }
+        assert_eq!(prev, 1.0);
+        assert!(!should_publish_drag_fraction(0.5, 0.50001));
+        assert!(should_publish_drag_fraction(0.5, 0.501));
+        assert!(should_publish_drag_fraction(0.00005, 0.0));
+        assert!(should_publish_drag_fraction(0.99995, 1.0));
     }
 }

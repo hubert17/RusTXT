@@ -1460,4 +1460,63 @@ mod regression_tests {
         editor.perform(Action::Scroll { lines: -40 });
         assert_eq!(editor.scroll_position(), (0, 0.0, 0.0));
     }
+
+    #[test]
+    fn vertical_scrollbar_drag_scrolls_smoothly_subline_and_estimates_wrapped_lines() {
+        use iced_core::text::{editor::Editor as _, highlighter::PlainText, LineHeight, Wrapping};
+
+        let mut unwrapped = iced_graphics::text::Editor::with_text(&"short line\n".repeat(60));
+        let mut hl = PlainText;
+        let size = iced_core::Pixels(14.0);
+        unwrapped.update(
+            iced_core::Size::new(300.0, 300.0),
+            iced_core::Font::MONOSPACE,
+            size,
+            LineHeight::default(),
+            Wrapping::None,
+            &mut hl,
+        );
+        let saw_subline = [0.01_f32, 0.02, 0.03].into_iter().any(|fraction| {
+            unwrapped.scroll_to_vertical_fraction(fraction);
+            unwrapped.scroll_position().1 > 0.0
+        });
+        assert!(
+            saw_subline,
+            "small scrollbar drag steps should produce smooth sub-line pixel offsets"
+        );
+        unwrapped.scroll_to_vertical_fraction(0.0);
+        assert_eq!(unwrapped.scroll_position(), (0, 0.0, 0.0));
+
+        let wrapped_text = (0..40)
+            .map(|i| format!("Paragraph {i}: {}", "word ".repeat(80)))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut wrapped = iced_graphics::text::Editor::with_text(&wrapped_text);
+        wrapped.update(
+            iced_core::Size::new(300.0, 300.0),
+            iced_core::Font::MONOSPACE,
+            size,
+            LineHeight::default(),
+            Wrapping::WordOrGlyph,
+            &mut hl,
+        );
+        let (_, total_lines, _, _, _, _) = wrapped.scroll_metrics();
+        assert!(
+            total_lines > 100.0,
+            "expected O(1) wrapped-line estimate > 100, got {total_lines}"
+        );
+
+        let mut prev_scroll = 0.0_f32;
+        for step in 1..=20 {
+            let fraction = step as f32 / 20.0;
+            wrapped.scroll_to_vertical_fraction(fraction);
+            let (scroll_lines, _, _, _, _, _) = wrapped.scroll_metrics();
+            assert!(
+                scroll_lines + 0.5 >= prev_scroll,
+                "scroll regressed at fraction {fraction}: {scroll_lines} < {prev_scroll}"
+            );
+            prev_scroll = prev_scroll.max(scroll_lines);
+        }
+        assert!(prev_scroll > 50.0);
+    }
 }

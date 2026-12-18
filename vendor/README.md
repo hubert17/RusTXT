@@ -15,6 +15,11 @@ are included. Workspace `[patch.crates-io]` entries pin the copies reproducibly.
 - Run `shape_as_needed` eagerly in `move_to` when bounds are known so viewport scroll and selection geometry reflect programmatic jumps before `layout`.
 - Guard `highlight` against uncached line layouts or out-of-range scroll indices during wrap/bounds changes, and clear horizontal scroll when restoring viewport with wrapping enabled.
 - Ignore upward `Action::Scroll` when already at the top and normalize scroll immediately via `shape_until_scroll` when bounds are known so viewports and insets stay clamped on the same frame.
+- Allow smooth sub-line offsets in `scroll_to_vertical_fraction` and estimate unshaped wrapped line counts in O(1) to prevent scrollbar drag jitter and jumps.
+
+`iced_graphics/src/text.rs`:
+
+- Report finite `clip_bounds` from `Text::Editor::visible_bounds` so partial-redraw damage clears glyphs painted above `position.y` during `top_offset` and pixel-scroll transitions.
 
 `iced_widget/src/text_editor.rs`:
 
@@ -34,10 +39,7 @@ real UI checks. No global Cargo registry files are modified.
 - Include shadow extents in visibility checks and clamp shadow rasterization to
   damaged, on-screen pixels. This also avoids rebuilding a full dialog-sized
   shadow for every hovered control.
-- Always clip editor text to its clip bounds. Pixel-offset scrolling makes COSMIC
-  lay out partially visible lines outside the editor's bounds; upstream skips the
-  clip mask then, so those lines paint over the menu bar and smear bold on
-  partial redraws.
+- Always clip editor text to its clip bounds and cull against `clip_bounds` rather than `position..editor.bounds`. Pixel-offset scrolling and `top_offset` make COSMIC paint partially visible glyphs above `position.y`; checking only `position..editor.bounds` or skipping the clip mask leaves residual ghost pixels in the top band on partial redraws.
 - The renderer regression test compares repeated partial redraws with a full
   render at 100%, 125%, 150%, and 200% scale. Run it with:
   `cargo test -p iced_tiny_skia --lib --locked`.

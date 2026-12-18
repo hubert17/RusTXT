@@ -633,4 +633,100 @@ mod redraw_tests {
             }
         }
     }
+
+    #[test]
+    fn top_offset_transition_clears_entire_editor_clip_bounds() {
+        use crate::core::text::{self, Editor as _, LineHeight, Wrapping};
+
+        let text = "Why It Held Its Value So Well\n".repeat(20);
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let size =
+                Size::new((260.0 * scale) as u32, (160.0 * scale) as u32);
+            let viewport = Viewport::with_physical_size(size, scale);
+            let mut renderer = Renderer::new(Font::DEFAULT, Pixels(14.0));
+            let text_bounds = Rectangle {
+                x: 12.0,
+                y: 20.0,
+                width: 220.0,
+                height: 120.0,
+            };
+            let mut editor = graphics::text::Editor::with_text(&text);
+            editor.update(
+                text_bounds.size(),
+                Font::MONOSPACE,
+                Pixels(14.0),
+                LineHeight::default(),
+                Wrapping::None,
+                &mut text::highlighter::PlainText,
+            );
+
+            let background = Color::from_rgb8(30, 30, 46);
+            let full = Rectangle::with_size(viewport.logical_size());
+
+            // Frame 1: scrolled down 10 px inside line 0, with top_offset = 2 px.
+            crate::core::Renderer::reset(&mut renderer, full);
+            editor.set_scroll_position(0, 10.0, 0.0);
+            crate::core::text::Renderer::fill_editor(
+                &mut renderer,
+                &editor,
+                Point::new(text_bounds.x, text_bounds.y + 2.0),
+                Color::WHITE,
+                text_bounds,
+            );
+
+            let mut pixels =
+                tiny_skia::Pixmap::new(size.width, size.height).unwrap();
+            let mut mask =
+                tiny_skia::Mask::new(size.width, size.height).unwrap();
+            renderer.draw(
+                &mut pixels.as_mut(),
+                &mut mask,
+                &viewport,
+                &[full],
+                background,
+            );
+            let corner = pixels.data()[..4].to_vec();
+            let previous_layers = renderer.layers().to_vec();
+
+            // Frame 2: scrolled back to top (0, 0.0), with full top_offset = 12 px.
+            crate::core::Renderer::reset(&mut renderer, full);
+            editor.set_scroll_position(0, 0.0, 0.0);
+            crate::core::text::Renderer::fill_editor(
+                &mut renderer,
+                &editor,
+                Point::new(text_bounds.x, text_bounds.y + 12.0),
+                Color::WHITE,
+                text_bounds,
+            );
+            let current_layers = renderer.layers().to_vec();
+            let damage = Layer::damage(&previous_layers[0], &current_layers[0]);
+            assert!(!damage.is_empty());
+
+            renderer.draw(
+                &mut pixels.as_mut(),
+                &mut mask,
+                &viewport,
+                &damage,
+                background,
+            );
+
+            // The entire top 12 px band (y = 20..32) must match the background color.
+            let width = size.width as usize;
+            let band_top = (text_bounds.y * scale).ceil() as usize;
+            let band_bottom = ((text_bounds.y + 12.0) * scale).floor() as usize;
+            let x_start = (text_bounds.x * scale).ceil() as usize;
+            let x_end =
+                ((text_bounds.x + text_bounds.width) * scale).floor() as usize;
+            for py in band_top..band_bottom {
+                for px in x_start..x_end {
+                    let idx = (py * width + px) * 4;
+                    assert_eq!(
+                        &pixels.data()[idx..idx + 4],
+                        &corner[..],
+                        "residual ghost pixel at ({px}, {py}), scale {scale}"
+                    );
+                }
+            }
+        }
+    }
 }

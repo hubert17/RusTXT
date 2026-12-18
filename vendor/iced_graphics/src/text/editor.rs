@@ -61,7 +61,7 @@ impl Editor {
     }
 
     /// Returns `(scroll_visual_lines, total_visual_lines, visible_lines, scroll_x, viewport_width, content_width)`
-    /// using already-shaped line layouts without forcing unshaped lines to lay out.
+    /// using already-shaped line layouts and an O(1) wrap estimate for unshaped lines.
     pub fn scroll_metrics(&self) -> (f32, f32, f32, f32, f32, f32) {
         let internal = self.internal();
         let buffer = buffer_from_editor(&internal.editor);
@@ -70,11 +70,12 @@ impl Editor {
         let viewport_width = internal.bounds.width.max(0.0);
         let visible_lines = viewport_height / line_height;
         let scroll = buffer.scroll();
+        let chars_per_line = chars_per_wrapped_line(buffer, viewport_width);
 
         let mut total_visual_lines: usize = 0;
         let mut scroll_visual_lines = 0.0_f32;
         for (i, line) in buffer.lines.iter().enumerate() {
-            let visual = line.layout_opt().as_ref().map_or(1, |l| l.len().max(1));
+            let visual = line_visual_count(line, chars_per_line);
             total_visual_lines += visual;
             if i < scroll.line {
                 scroll_visual_lines += visual as f32;
@@ -99,14 +100,16 @@ impl Editor {
         self.with_internal_mut(|internal| {
             let mut fonts = text::font_system().write().expect("Write font system");
             let viewport_height = internal.bounds.height.max(0.0);
+            let viewport_width = internal.bounds.width.max(0.0);
             let buffer = buffer_mut_from_editor(&mut internal.editor);
             let line_height = buffer.metrics().line_height.max(1.0);
             let visible_lines = viewport_height / line_height;
+            let chars_per_line = chars_per_wrapped_line(buffer, viewport_width);
 
             let total_visual_lines: usize = buffer
                 .lines
                 .iter()
-                .map(|line| line.layout_opt().as_ref().map_or(1, |l| l.len().max(1)))
+                .map(|line| line_visual_count(line, chars_per_line))
                 .sum();
             let max_scroll_visual = (total_visual_lines as f32 - visible_lines).max(0.0);
             let mut remaining = fraction * max_scroll_visual;
@@ -115,26 +118,33 @@ impl Editor {
 
             let last_index = buffer.lines.len().saturating_sub(1);
             for (i, line) in buffer.lines.iter().enumerate() {
-                let visual = line.layout_opt().as_ref().map_or(1, |l| l.len().max(1)) as f32;
+                let visual = line_visual_count(line, chars_per_line) as f32;
                 if remaining < visual || i == last_index {
                     target_line = i;
                     remainder_visual = if i == last_index && remaining >= visual {
-                        0.0
+                        (visual - 1.0).max(0.0)
                     } else {
-                        remaining.min((visual - 1.0).max(0.0))
+                        remaining.max(0.0)
                     };
                     break;
                 }
                 remaining -= visual;
             }
 
-            let horizontal = buffer.scroll().horizontal;
-            buffer.set_scroll(cosmic_text::Scroll {
+            let old_scroll = buffer.scroll();
+            let next_scroll = cosmic_text::Scroll {
                 line: target_line,
                 vertical: remainder_visual * line_height,
-                horizontal,
-            });
-            buffer.shape_until_scroll(fonts.raw(), false);
+                horizontal: old_scroll.horizontal,
+            };
+            let at_edge = fraction <= 0.0 || fraction >= 1.0;
+            if old_scroll.line != next_scroll.line
+                || (old_scroll.vertical - next_scroll.vertical).abs() > 0.25
+                || (at_edge && old_scroll != next_scroll)
+            {
+                buffer.set_scroll(next_scroll);
+                buffer.shape_until_scroll(fonts.raw(), false);
+            }
         });
     }
 
@@ -901,6 +911,29 @@ where
         cosmic_text::BufferRef::Borrowed(buffer) => buffer,
         cosmic_text::BufferRef::Arc(buffer) => buffer,
     }
+}
+
+fn chars_per_wrapped_line(buffer: &cosmic_text::Buffer, viewport_width: f32) -> f32 {
+    if buffer.wrap() == cosmic_text::Wrap::None || viewport_width <= 0.0 {
+        return 0.0;
+    }
+    let char_width = (buffer.metrics().font_size * 0.58).max(1.0);
+    (viewport_width / char_width).max(1.0)
+}
+
+fn line_visual_count(line: &cosmic_text::BufferLine, chars_per_line: f32) -> usize {
+    let layout_opt = line.layout_opt();
+    if let Some(layout) = layout_opt.as_ref() {
+        return layout.len().max(1);
+    }
+    if chars_per_line <= 0.0 {
+        return 1;
+    }
+    let len = line.text().len();
+    if len == 0 {
+        return 1;
+    }
+    ((len as f32) / chars_per_line).ceil().max(1.0) as usize
 }
 
 fn content_width(buffer: &cosmic_text::Buffer, viewport_width: f32) -> f32 {

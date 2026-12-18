@@ -89,9 +89,17 @@ impl Text {
                 clip_bounds,
                 transformation,
                 ..
-            } => Rectangle::new(*position, editor.bounds)
-                .intersection(clip_bounds)
-                .map(|bounds| bounds * *transformation),
+            } => {
+                let bounds = if clip_bounds.width.is_finite()
+                    && clip_bounds.height.is_finite()
+                {
+                    *clip_bounds
+                } else {
+                    Rectangle::new(*position, editor.bounds)
+                };
+
+                Some(bounds * *transformation)
+            }
             Text::Cached {
                 bounds,
                 clip_bounds,
