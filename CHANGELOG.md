@@ -7,6 +7,14 @@ accompany each GitHub Release live in `docs/releases/<version>.md`.
 
 ## [Unreleased]
 
+## [0.7.7] - 2026-12-19
+
+### Changed
+
+- Used the native macOS title bar while keeping the Windows-style in-app menu bar.
+- Tightened menu hot paths.
+- Updated `README.md` with current features, unsigned run instructions, and build commands.
+
 ## [0.7.6] - 2026-12-18
 
 ### Fixed
@@ -224,7 +232,8 @@ accompany each GitHub Release live in `docs/releases/<version>.md`.
   configuration are shared with 0.4.x; close the old version before starting
   0.5.0.
 
-[Unreleased]: https://github.com/hubert17/RusTXT/compare/v0.7.2...HEAD
+[Unreleased]: https://github.com/hubert17/RusTXT/compare/v0.7.7...HEAD
+[0.7.7]: https://github.com/hubert17/RusTXT/compare/v0.7.6...v0.7.7
 [0.7.2]: https://github.com/hubert17/RusTXT/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/hubert17/RusTXT/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/hubert17/RusTXT/compare/v0.6.0...v0.7.0
