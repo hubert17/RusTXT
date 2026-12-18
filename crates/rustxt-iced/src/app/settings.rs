@@ -238,11 +238,6 @@ impl App {
         let colors = self.colors();
         let flat = move |theme: &Theme, status| colors.get(theme).flat(status, false);
         let input_style = move |theme: &Theme, status| colors.get(theme).input(theme, status);
-        let titlebar = match self.config.window.title_bar {
-            desktop::TitlebarMode::Auto => "auto",
-            desktop::TitlebarMode::Show => "show",
-            desktop::TitlebarMode::Hide => "hide",
-        };
         let tab_position = match self.config.window.tab_position {
             config::TabPosition::Top => "top",
             config::TabPosition::Left => "left",
@@ -302,80 +297,82 @@ impl App {
             style.foreground = iced::Color::WHITE.into();
             style
         };
-        let appearance = settings_group(
+        let mut appearance_items = column![setting(
             colors,
-            column![
-                setting(
-                    colors,
-                    "App theme",
-                    if self.config.appearance.theme == "auto" && self.paths.omarchy_available() {
-                        "Following the active Omarchy theme".into()
-                    } else {
-                        String::new()
-                    },
-                    pick_list(
-                        themes
-                            .iter()
-                            .map(|value| theme_choice(value))
-                            .collect::<Vec<_>>(),
-                        Some(theme_choice(&self.config.appearance.theme)),
-                        |choice: Choice| Message::Theme(choice.value)
-                    )
-                    .text_size(UI)
-                    .width(220)
-                    .padding(4)
-                    .style(pick_style)
-                    .into()
-                ),
-                separator(),
-                setting(
-                    colors,
-                    "Window title bar",
-                    if desktop::running_on_tiling_compositor() {
-                        "Automatic hides it here because a tiling compositor is running".into()
-                    } else {
-                        "Automatic follows your desktop".into()
-                    },
-                    pick_list(
-                        [choice("auto"), choice("show"), choice("hide")],
-                        Some(choice(titlebar)),
-                        |choice: Choice| Message::Titlebar(choice.value)
-                    )
-                    .text_size(UI)
-                    .padding(4)
-                    .style(pick_style)
-                    .into()
-                ),
-                separator(),
-                setting(
-                    colors,
-                    "Tab position",
-                    "Top (oldest to newest) or left sidebar (newest at top)".into(),
-                    pick_list(
-                        [choice("top"), choice("left")],
-                        Some(choice(tab_position)),
-                        |choice: Choice| Message::TabPosition(choice.value)
-                    )
-                    .text_size(UI)
-                    .padding(4)
-                    .style(pick_style)
-                    .into()
-                ),
-                separator(),
-                setting(
-                    colors,
-                    "Menu bar",
-                    "Show File, Edit, View and Settings bar; when hidden, use the menu button"
-                        .into(),
-                    toggler(self.config.window.menu_bar)
-                        .size(24)
-                        .style(toggle_style)
-                        .on_toggle(Message::MenuBar)
-                        .into()
+            "App theme",
+            if self.config.appearance.theme == "auto" && self.paths.omarchy_available() {
+                "Following the active Omarchy theme".into()
+            } else {
+                String::new()
+            },
+            pick_list(
+                themes
+                    .iter()
+                    .map(|value| theme_choice(value))
+                    .collect::<Vec<_>>(),
+                Some(theme_choice(&self.config.appearance.theme)),
+                |choice: Choice| Message::Theme(choice.value)
+            )
+            .text_size(UI)
+            .width(220)
+            .padding(4)
+            .style(pick_style)
+            .into()
+        )];
+        #[cfg(not(target_os = "macos"))]
+        {
+            let titlebar = match self.config.window.title_bar {
+                desktop::TitlebarMode::Auto => "auto",
+                desktop::TitlebarMode::Show => "show",
+                desktop::TitlebarMode::Hide => "hide",
+            };
+            appearance_items = appearance_items.push(separator()).push(setting(
+                colors,
+                "Window title bar",
+                if desktop::running_on_tiling_compositor() {
+                    "Automatic hides it here because a tiling compositor is running".into()
+                } else {
+                    "Automatic follows your desktop".into()
+                },
+                pick_list(
+                    [choice("auto"), choice("show"), choice("hide")],
+                    Some(choice(titlebar)),
+                    |choice: Choice| Message::Titlebar(choice.value),
                 )
-            ]
+                .text_size(UI)
+                .padding(4)
+                .style(pick_style)
+                .into(),
+            ));
+        }
+        appearance_items = appearance_items.push(separator()).push(setting(
+            colors,
+            "Tab position",
+            "Top (oldest to newest) or left sidebar (newest at top)".into(),
+            pick_list(
+                [choice("top"), choice("left")],
+                Some(choice(tab_position)),
+                |choice: Choice| Message::TabPosition(choice.value),
+            )
+            .text_size(UI)
+            .padding(4)
+            .style(pick_style)
             .into(),
-        );
+        ));
+        #[cfg(not(target_os = "macos"))]
+        {
+            appearance_items = appearance_items.push(separator()).push(setting(
+                colors,
+                "Menu bar",
+                "Show File, Edit, View and Settings bar; when hidden, use the menu button".into(),
+                toggler(self.config.window.menu_bar)
+                    .size(24)
+                    .style(toggle_style)
+                    .on_toggle(Message::MenuBar)
+                    .into(),
+            ));
+        }
+        let appearance = settings_group(colors, appearance_items.into());
         let round = move |theme: &Theme, status| {
             let mut style = colors.get(theme).flat(status, true);
             style.border.radius = 16.0.into();

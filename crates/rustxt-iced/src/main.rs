@@ -6,6 +6,7 @@ mod document;
 mod fonts;
 mod icons;
 mod instance;
+mod macos_menu;
 mod macos_open;
 mod platform;
 mod scrollbar;

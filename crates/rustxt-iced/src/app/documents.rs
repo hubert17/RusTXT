@@ -27,12 +27,12 @@ pub(super) const TOP_TAB_SPACING: f32 = 4.0;
 pub(super) fn top_tabs_layout(
     tab_count: usize,
     window_width: f32,
-    menu_bar: bool,
+    show_menu_button: bool,
 ) -> (bool, f32, f32) {
-    let right_controls = if menu_bar {
-        36.0 + 4.0 + 30.0
-    } else {
+    let right_controls = if show_menu_button {
         36.0 + 4.0 + 30.0 + 4.0 + 30.0
+    } else {
+        36.0 + 4.0 + 30.0
     };
     let base_viewport = (window_width - 12.0 - right_controls - 4.0).max(1.0);
     let content_width =
@@ -147,6 +147,7 @@ impl App {
             storage.update_layout(&order, active_id)
         })?;
         *closed = storage.closed_documents()?;
+        self.sync_macos_recent();
         Ok(())
     }
     /// Write what changed since the last tick inside a single transaction:
@@ -510,7 +511,7 @@ impl App {
                 let (_, _, max_scroll_x) = top_tabs_layout(
                     self.docs.len(),
                     self.window_size.width,
-                    self.config.window.menu_bar,
+                    self.shows_root_menu_button(),
                 );
                 let step = TOP_TAB_WIDTH + TOP_TAB_SPACING;
                 let next = (self.top_tabs_scroll_x + dir as f32 * step).clamp(0.0, max_scroll_x);
@@ -596,6 +597,7 @@ impl App {
                                     .storage
                                     .closed_documents()
                                     .map(|closed| self.closed = closed);
+                                self.sync_macos_recent();
                                 self.report(result);
                                 self.report(Err(format!(
                                     "{} is already open in another tab. Close it first to reopen the unsaved draft.",
@@ -682,8 +684,6 @@ impl App {
                 self.layout_dirty = Some(Instant::now());
             }
             Message::SidebarScroll(y) => self.sidebar_scroll_y = y,
-            Message::DragWindow => return window::oldest().and_then(window::drag),
-            Message::MaximizeWindow => return window::oldest().and_then(window::toggle_maximize),
             Message::Window(window::Event::Resized(size)) => {
                 self.window_size = size;
                 self.layout_dirty = Some(Instant::now());
@@ -817,7 +817,7 @@ impl App {
                 let (overflows, viewport_w, max_scroll_x) = top_tabs_layout(
                     self.docs.len(),
                     self.window_size.width,
-                    self.config.window.menu_bar,
+                    self.shows_root_menu_button(),
                 );
                 if !overflows {
                     self.top_tabs_scroll_x = 0.0;
@@ -847,7 +847,7 @@ impl App {
                     .saturating_sub(self.active);
                 let tab_top = 6.0 + slot as f32 * 38.0;
                 let tab_bottom = tab_top + 34.0;
-                let viewport_h = (self.window_size.height - self.titlebar_height() - 47.0).max(0.0);
+                let viewport_h = (self.window_size.height - 47.0).max(0.0);
                 if viewport_h <= 0.0 {
                     return Task::none();
                 }
@@ -1384,14 +1384,17 @@ pub(in crate::app) mod tests {
 
     #[test]
     fn top_tabs_layout_detects_overflow_and_scroll_bounds() {
-        let (overflows, _, max_scroll) = top_tabs_layout(3, 780.0, true);
+        let (overflows, _, max_scroll) = top_tabs_layout(3, 780.0, false);
         assert!(!overflows);
         assert_eq!(max_scroll, 0.0);
 
-        let (overflows, viewport_w, max_scroll) = top_tabs_layout(6, 780.0, true);
+        let (overflows, viewport_w, max_scroll) = top_tabs_layout(6, 780.0, false);
         assert!(overflows);
         assert!(viewport_w > 500.0);
         assert!(max_scroll > 500.0);
+
+        let (_, with_menu_btn, _) = top_tabs_layout(6, 780.0, true);
+        assert!(with_menu_btn < viewport_w);
     }
 
     #[test]

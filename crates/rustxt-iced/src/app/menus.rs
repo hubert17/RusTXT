@@ -377,12 +377,15 @@ pub(super) fn shortcut(key: Key<&str>, modifiers: keyboard::Modifiers) -> Option
     match key {
         Key::Named(Named::F3) => Some(Message::FindNext(modifiers.shift())),
         Key::Named(Named::F5) => Some(Message::Date),
-        Key::Named(Named::F10) => Some(Message::Menu(Menu::File)),
+        Key::Named(Named::F10) if !cfg!(target_os = "macos") => Some(Message::Menu(Menu::File)),
         Key::Named(Named::Tab) if modifiers.control() => Some(Message::NextTab(modifiers.shift())),
         Key::Named(Named::PageUp) if modifiers.control() => Some(Message::NextTab(true)),
         Key::Named(Named::PageDown) if modifiers.control() => Some(Message::NextTab(false)),
         Key::Character(character)
-            if modifiers.alt() && !modifiers.command() && !modifiers.control() =>
+            if !cfg!(target_os = "macos")
+                && modifiers.alt()
+                && !modifiers.command()
+                && !modifiers.control() =>
         {
             match character.to_lowercase().as_str() {
                 "f" => Some(Message::Menu(Menu::File)),
@@ -437,18 +440,30 @@ mod tests {
 
     #[test]
     fn alt_menu_shortcuts_work_with_caps_lock_and_reject_extra_modifiers() {
-        assert!(matches!(
-            shortcut(Key::Character("f"), keyboard::Modifiers::ALT),
-            Some(Message::Menu(Menu::File))
-        ));
-        assert!(matches!(
-            shortcut(Key::Character("F"), keyboard::Modifiers::ALT),
-            Some(Message::Menu(Menu::File))
-        ));
-        assert!(matches!(
-            shortcut(Key::Character("S"), keyboard::Modifiers::ALT),
-            Some(Message::Menu(Menu::Settings))
-        ));
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert!(matches!(
+                shortcut(Key::Character("f"), keyboard::Modifiers::ALT),
+                Some(Message::Menu(Menu::File))
+            ));
+            assert!(matches!(
+                shortcut(Key::Character("F"), keyboard::Modifiers::ALT),
+                Some(Message::Menu(Menu::File))
+            ));
+            assert!(matches!(
+                shortcut(Key::Character("S"), keyboard::Modifiers::ALT),
+                Some(Message::Menu(Menu::Settings))
+            ));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            assert!(shortcut(Key::Character("f"), keyboard::Modifiers::ALT).is_none());
+            assert!(shortcut(Key::Named(Named::F10), keyboard::Modifiers::empty()).is_none());
+            assert!(matches!(
+                shortcut(Key::Character("h"), keyboard::Modifiers::COMMAND),
+                Some(Message::Find(true))
+            ));
+        }
         assert!(shortcut(
             Key::Character("f"),
             keyboard::Modifiers::ALT | keyboard::Modifiers::CTRL

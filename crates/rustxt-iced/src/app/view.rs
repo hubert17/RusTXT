@@ -4,7 +4,6 @@ use super::{menus::shortcut, App, Menu, Message, CAPTION, EDITOR, UI};
 use crate::{
     document,
     icons::{icon, icon_soft, Icon},
-    platform::bold_font,
     scrollbar,
     tab_strip::{self, TabStrip},
 };
@@ -15,7 +14,7 @@ use iced::{
     },
     Element, Fill, Task, Theme,
 };
-use rustxt_core::{config::TabPosition, desktop, storage::LineEnding};
+use rustxt_core::{config::TabPosition, storage::LineEnding};
 use std::time::Duration;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -136,19 +135,6 @@ fn status_bar_items(
 }
 
 impl App {
-    pub(super) fn titlebar_height(&self) -> f32 {
-        if cfg!(target_os = "macos")
-            && self
-                .config
-                .window
-                .title_bar
-                .decorated(desktop::running_on_tiling_compositor())
-        {
-            29.0
-        } else {
-            0.0
-        }
-    }
     pub(super) fn update_dialogs(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Dismiss => {
@@ -215,27 +201,29 @@ impl App {
         }
         let colors = self.colors();
         let flat = move |theme: &Theme, status| colors.get(theme).flat(status, false);
-        let menus = [
-            ("File", Menu::File),
-            ("Edit", Menu::Edit),
-            ("View", Menu::View),
-            ("Settings", Menu::Settings),
-        ]
-        .into_iter()
-        .fold(row![].spacing(0), |menus, (label, menu)| {
-            let selected = self.menu == Some(menu);
-            menus.push(
-                button(text(label).size(UI))
-                    .padding([5, 10])
-                    .on_press(Message::Menu(menu))
-                    .style(move |theme, status| colors.get(theme).flat(status, selected)),
-            )
-        });
-        let menus = container(menus)
-            .padding([0, 4])
-            .width(Fill)
-            .height(31)
-            .style(move |theme| colors.get(theme).bar());
+        let menu_bar = || {
+            let menus = [
+                ("File", Menu::File),
+                ("Edit", Menu::Edit),
+                ("View", Menu::View),
+                ("Settings", Menu::Settings),
+            ]
+            .into_iter()
+            .fold(row![].spacing(0), |menus, (label, menu)| {
+                let selected = self.menu == Some(menu);
+                menus.push(
+                    button(text(label).size(UI))
+                        .padding([5, 10])
+                        .on_press(Message::Menu(menu))
+                        .style(move |theme, status| colors.get(theme).flat(status, selected)),
+                )
+            });
+            container(menus)
+                .padding([0, 4])
+                .width(Fill)
+                .height(31)
+                .style(move |theme| colors.get(theme).bar())
+        };
         let doc = self.doc();
         let metrics = doc.scroll_metrics();
         let (scroll_line, scroll_vertical, _) = doc.content().scroll_position();
@@ -339,8 +327,8 @@ impl App {
         } else {
             "Switch to dark theme"
         };
-        let titlebar_height = self.titlebar_height();
-        let custom_titlebar = titlebar_height > 0.0;
+        let show_menu_bar = self.shows_in_window_menu_bar();
+        let show_menu_button = self.shows_root_menu_button();
         let sidebar_width =
             super::clamped_sidebar_width(self.sidebar_width, self.window_size.width);
         let status_bar_width = match self.config.window.tab_position {
@@ -485,7 +473,7 @@ impl App {
         let header_btn = |svg, width: f32, height: f32, active: bool, msg: Message| {
             header_button(colors, svg, width, height, active, msg)
         };
-        let mut body = match self.config.window.tab_position {
+        let body = match self.config.window.tab_position {
             TabPosition::Top => {
                 let tabs = (0..self.docs.len()).fold(
                     TabStrip::new(
@@ -496,7 +484,7 @@ impl App {
                         Message::TabDragActive,
                         Message::TabScrollBy,
                     )
-                    .menu_bar(self.config.window.menu_bar)
+                    .menu_bar(show_menu_bar)
                     .spacing(4.0),
                     |tabs, index| {
                         tabs.push(
@@ -516,7 +504,7 @@ impl App {
                 let (overflows, _, max_scroll_x) = super::documents::top_tabs_layout(
                     self.docs.len(),
                     self.window_size.width,
-                    self.config.window.menu_bar,
+                    show_menu_button,
                 );
                 let tab_scroll = scrollable(tabs)
                     .id(super::TOP_TABS_SCROLL)
@@ -579,7 +567,7 @@ impl App {
                         theme_hint,
                         colors,
                     ));
-                if !self.config.window.menu_bar {
+                if show_menu_button {
                     bar_row = bar_row.push(hint(
                         strip_button(
                             colors,
@@ -623,8 +611,8 @@ impl App {
                         ..Default::default()
                     }
                 });
-                let mut top_body = if self.config.window.menu_bar {
-                    column![tabs, menus, editor]
+                let mut top_body = if show_menu_bar {
+                    column![tabs, menu_bar(), editor]
                 } else {
                     column![tabs, editor]
                 };
@@ -634,11 +622,7 @@ impl App {
                 top_body
             }
             TabPosition::Left => {
-                let reserved_right = if self.config.window.menu_bar {
-                    28.0
-                } else {
-                    54.0
-                };
+                let reserved_right = if show_menu_button { 54.0 } else { 28.0 };
                 let new_tab_base = button(
                     row![
                         icon_soft(Icon::Plus, 14.0, 0.68, 0.88),
@@ -671,7 +655,7 @@ impl App {
                 )]
                 .spacing(2)
                 .align_y(iced::Center);
-                if !self.config.window.menu_bar {
+                if show_menu_button {
                     controls = controls.push(hint(
                         header_btn(
                             icon_soft(
@@ -725,8 +709,7 @@ impl App {
                     .on_scroll(|viewport| Message::SidebarScroll(viewport.absolute_offset().y))
                     .width(Fill)
                     .height(Fill);
-                let list_viewport_height =
-                    (self.window_size.height - titlebar_height - 47.0).max(0.0);
+                let list_viewport_height = (self.window_size.height - 47.0).max(0.0);
                 let mut list_layers = widget::stack![list].width(Fill).height(Fill);
                 if left_tabs_has_more_below(
                     self.docs.len(),
@@ -765,8 +748,8 @@ impl App {
                 .on_press(Message::SidebarResizeStart)
                 .on_double_click(Message::SidebarResizeReset)
                 .interaction(iced::mouse::Interaction::ResizingHorizontally);
-                let mut right_pane = if self.config.window.menu_bar {
-                    column![menus, editor]
+                let mut right_pane = if show_menu_bar {
+                    column![menu_bar(), editor]
                 } else {
                     column![editor]
                 }
@@ -780,40 +763,6 @@ impl App {
                     .height(Fill)]
             }
         };
-        if custom_titlebar {
-            let titlebar = widget::mouse_area(
-                container(
-                    row![
-                        text("RusTXT — ")
-                            .size(13.0)
-                            .font(bold_font())
-                            .style(move |theme| text::Style {
-                                color: Some(colors.get(theme).foreground.scale_alpha(0.88)),
-                            }),
-                        text(self.document_title())
-                            .size(13.0)
-                            .wrapping(text::Wrapping::None)
-                            .style(move |theme| text::Style {
-                                color: Some(colors.get(theme).foreground.scale_alpha(0.72)),
-                            }),
-                    ]
-                    .height(Fill)
-                    .align_y(iced::Center),
-                )
-                .padding(iced::Padding {
-                    top: 0.0,
-                    right: 12.0,
-                    bottom: 0.0,
-                    left: 78.0,
-                })
-                .width(Fill)
-                .height(28)
-                .style(move |theme| colors.get(theme).bar()),
-            )
-            .on_press(Message::DragWindow)
-            .on_double_click(Message::MaximizeWindow);
-            body = column![titlebar, separator(), body.height(Fill).width(Fill)];
-        }
         let base: Element<'_, Message> = container(body).height(Fill).width(Fill).into();
         // Always keep `base` as child 0 of a permanent root `Stack` so opening/closing
         // menus or modals never changes the widget tree shape and resets scrollables.
@@ -917,7 +866,7 @@ impl App {
                 ))
                 .into();
         }
-        if self.root_menu || self.menu.is_some() {
+        if !cfg!(target_os = "macos") && (self.root_menu || self.menu.is_some()) {
             root = root.push(widget::opaque(
                 widget::mouse_area(container(space::vertical()).width(Fill).height(Fill))
                     .on_press(Message::CloseMenu),
@@ -926,11 +875,11 @@ impl App {
                 let (root_left, root_top) = match self.config.window.tab_position {
                     TabPosition::Left => (
                         (sidebar_width - super::menus::ROOT_MENU_WIDTH - 6.0).max(6.0),
-                        titlebar_height + 42.0,
+                        42.0,
                     ),
                     TabPosition::Top => (
                         (self.window_size.width - super::menus::ROOT_MENU_WIDTH - 6.0).max(6.0),
-                        titlebar_height + 46.0,
+                        46.0,
                     ),
                 };
                 root = root.push(container(widget::opaque(self.root_menu_panel())).padding(
@@ -952,7 +901,7 @@ impl App {
                         root_top + row_offset,
                         self.menu_natural_height(menu),
                         self.window_size.height,
-                        titlebar_height + 6.0,
+                        6.0,
                     );
                     let menu_w = super::menus::menu_width(menu);
                     let menu_left = match self.config.window.tab_position {
@@ -978,7 +927,7 @@ impl App {
                             sub_top,
                             self.menu_natural_height(submenu),
                             self.window_size.height,
-                            titlebar_height + 6.0,
+                            6.0,
                         );
                         let sub_w = super::menus::menu_width(submenu);
                         let sub_x = match self.config.window.tab_position {
@@ -999,8 +948,8 @@ impl App {
                 }
             } else if let Some(menu) = self.menu {
                 let (menu_left_offset, menu_top) = match self.config.window.tab_position {
-                    TabPosition::Top => (0.0, titlebar_height + 79.0),
-                    TabPosition::Left => (sidebar_width, titlebar_height + 31.0),
+                    TabPosition::Top => (0.0, 79.0),
+                    TabPosition::Left => (sidebar_width, 31.0),
                 };
                 let left = menu_left_offset
                     + match menu {
@@ -1030,7 +979,7 @@ impl App {
                         sub_top,
                         self.menu_natural_height(submenu),
                         self.window_size.height,
-                        titlebar_height + 6.0,
+                        6.0,
                     );
                     root = root.push(
                         container(widget::opaque(self.menu_panel(submenu, sub_max_h))).padding(

@@ -93,8 +93,6 @@ pub enum Message {
     SidebarScroll(f32),
     TopTabsScroll(f32),
     TopTabsScrollStep(i32),
-    DragWindow,
-    MaximizeWindow,
     GoTo,
     GoLine(String),
     Go,
