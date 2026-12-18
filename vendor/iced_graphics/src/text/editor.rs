@@ -50,6 +50,11 @@ impl Editor {
             let mut fonts = text::font_system().write().expect("Write font system");
             internal.editor.shape_as_needed(fonts.raw(), false);
             let buffer = buffer_mut_from_editor(&mut internal.editor);
+            let horizontal = if buffer.wrap() != cosmic_text::Wrap::None {
+                0.0
+            } else {
+                horizontal
+            };
             buffer.set_scroll(cosmic_text::Scroll { line: line.min(buffer.lines.len().saturating_sub(1)), vertical, horizontal });
             buffer.shape_until_scroll(fonts.raw(), false);
         });
@@ -550,15 +555,26 @@ impl editor::Editor for Editor {
                     }
                 }
                 Action::Scroll { lines } => {
+                    let buffer = buffer_from_editor(editor);
+                    let scroll = buffer.scroll();
+                    if lines == 0
+                        || (lines < 0 && scroll.line == 0 && scroll.vertical <= 0.0)
+                    {
+                        return;
+                    }
+                    let line_height = buffer.metrics().line_height;
                     editor.action(
                         font_system.raw(),
                         cosmic_text::Action::Scroll {
-                            pixels: lines as f32
-                                * buffer_from_editor(editor)
-                                    .metrics()
-                                    .line_height,
+                            pixels: lines as f32 * line_height,
                         },
                     );
+                    if internal.bounds.width > 0.0
+                        && internal.bounds.height > 0.0
+                    {
+                        buffer_mut_from_editor(editor)
+                            .shape_until_scroll(font_system.raw(), false);
+                    }
                 }
             }
         });
@@ -709,20 +725,26 @@ impl editor::Editor for Editor {
     ) {
         let internal = self.internal();
         let buffer = buffer_from_editor(&internal.editor);
+        if buffer.lines.is_empty() {
+            return;
+        }
 
         let scroll = buffer.scroll();
-        let mut window = (internal.bounds.height / buffer.metrics().line_height)
-            .ceil() as i32;
+        let line_height = buffer.metrics().line_height.max(1.0);
+        let mut window = (internal.bounds.height / line_height).ceil() as i32;
 
-        let last_visible_line = buffer.lines[scroll.line..]
+        let last_visible_line = buffer
+            .lines
+            .get(scroll.line..)
+            .unwrap_or_default()
             .iter()
             .enumerate()
             .find_map(|(i, line)| {
-                let visible_lines = line
-                    .layout_opt()
-                    .as_ref()
-                    .expect("Line layout should be cached")
-                    .len() as i32;
+                let layout_opt = line.layout_opt();
+                let Some(layout) = layout_opt.as_ref() else {
+                    return Some(scroll.line + i.saturating_sub(1));
+                };
+                let visible_lines = layout.len().max(1) as i32;
 
                 if window > visible_lines {
                     window -= visible_lines;
@@ -731,7 +753,8 @@ impl editor::Editor for Editor {
                     Some(scroll.line + i)
                 }
             })
-            .unwrap_or(buffer.lines.len().saturating_sub(1));
+            .unwrap_or(buffer.lines.len().saturating_sub(1))
+            .min(buffer.lines.len().saturating_sub(1));
 
         let current_line = highlighter.current_line();
 

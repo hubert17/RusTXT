@@ -711,7 +711,7 @@ mod tests {
             Some(FAST_TICK)
         );
         for d in &mut docs {
-            d.restore_viewport();
+            d.restore_viewport(true);
         }
         assert_eq!(
             tick_period(&docs, 0, false, false, false, false),
@@ -899,6 +899,46 @@ mod tests {
 
         let _ = app.update(Message::Wrap(true));
         let _ = app.update(Message::ScrollHorizontal(0.5));
+        assert_eq!(app.doc().content().scroll_position().2, 0.0);
+    }
+
+    #[test]
+    fn toggling_word_wrap_with_lazy_inactive_tabs_does_not_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = config::Paths {
+            config_dir: dir.path().join("config"),
+            data_dir: dir.path().join("data"),
+            cache_dir: dir.path().join("cache"),
+            omarchy_theme_dir: dir.path().join("omarchy"),
+        };
+        {
+            let instance = crate::instance::Instance::acquire(&paths.data_dir, &[])
+                .unwrap()
+                .unwrap();
+            let mut app = App::new(paths.clone(), Vec::new(), instance).unwrap();
+            app.doc_mut().replace(0..0, "first tab line");
+            let _ = app.update(Message::New);
+            app.doc_mut().replace(0..0, "second tab line");
+            app.persist().unwrap();
+        }
+
+        let instance = crate::instance::Instance::acquire(&paths.data_dir, &[])
+            .unwrap()
+            .unwrap();
+        let mut app = App::new(paths, Vec::new(), instance).unwrap();
+        assert_eq!(app.docs.len(), 2);
+
+        let inactive = usize::from(app.active == 0);
+        assert!(app.docs[inactive].viewport_pending() || !app.docs[inactive].content_dirty);
+
+        for wrap in [false, true, false, true] {
+            let _ = app.update(Message::Wrap(wrap));
+            assert_eq!(app.config.editor.word_wrap, wrap);
+        }
+
+        let _ = app.update(Message::Select(inactive));
+        let wrap = app.config.editor.word_wrap;
+        app.doc_mut().restore_viewport(wrap);
         assert_eq!(app.doc().content().scroll_position().2, 0.0);
     }
 

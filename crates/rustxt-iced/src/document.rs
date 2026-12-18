@@ -328,11 +328,12 @@ impl Document {
         self.content.is_some() && self.restore_scroll.is_some()
     }
 
-    pub fn restore_viewport(&mut self) {
+    pub fn restore_viewport(&mut self, word_wrap: bool) {
         if self.content.is_none() {
             return;
         }
         if let Some((line, vertical, horizontal)) = self.restore_scroll.take() {
+            let horizontal = if word_wrap { 0.0 } else { horizontal };
             self.content_mut()
                 .set_scroll_position(line, vertical, horizontal);
         }
@@ -365,9 +366,13 @@ impl Document {
     }
 
     pub fn reset_horizontal_scroll(&mut self) {
-        self.restore_scroll = None;
-        self.view_dirty = true;
-        self.content_mut().reset_horizontal_scroll();
+        if let Some((_, _, horizontal)) = &mut self.restore_scroll {
+            *horizontal = 0.0;
+        }
+        if let Some(content) = self.content.as_mut() {
+            content.reset_horizontal_scroll();
+            self.view_dirty = true;
+        }
     }
 
     pub fn char_count(&self) -> usize {
@@ -1354,5 +1359,105 @@ mod regression_tests {
         doc.action(Action::Edit(Edit::Paste(Arc::new("full".into()))));
         assert_eq!(doc.state.content, "with full interest\nsecond line");
         assert_eq!(doc.content().text(), doc.state.content);
+    }
+
+    #[test]
+    fn toggling_wrap_and_highlighting_across_scrolled_viewports_never_panics() {
+        use iced_core::text::{editor::Editor as _, highlighter::PlainText, LineHeight, Wrapping};
+
+        let mut text = String::new();
+        for i in 0..8 {
+            text.push_str(&format!("Paragraph {i}: {}\n", "word ".repeat(60)));
+        }
+        for i in 0..80 {
+            text.push_str(&format!("Line {i}: short line\n"));
+        }
+
+        let mut editor = iced_graphics::text::Editor::with_text(&text);
+        let mut hl = PlainText;
+        let size = iced_core::Pixels(11.0 * 4.0 / 3.0);
+
+        for fraction in [0.0_f32, 0.25, 0.9] {
+            editor.update(
+                iced_core::Size::new(360.0, 360.0),
+                iced_core::Font::MONOSPACE,
+                size,
+                LineHeight::default(),
+                Wrapping::WordOrGlyph,
+                &mut hl,
+            );
+            if fraction > 0.0 {
+                editor.scroll_to_vertical_fraction(fraction);
+            }
+            editor.highlight(iced_core::Font::MONOSPACE, &mut hl, |()| Default::default());
+
+            // Toggle WordOrGlyph -> None with horizontal scrollbar reducing height by 14 px.
+            editor.update(
+                iced_core::Size::new(360.0, 346.0),
+                iced_core::Font::MONOSPACE,
+                size,
+                LineHeight::default(),
+                Wrapping::None,
+                &mut hl,
+            );
+            editor.highlight(iced_core::Font::MONOSPACE, &mut hl, |()| Default::default());
+            let _ = editor.scroll_metrics();
+            let _ = editor.selection();
+            editor.scroll_horizontal_by(48.0);
+
+            // Toggle None -> WordOrGlyph and restore full height.
+            editor.reset_horizontal_scroll();
+            editor.update(
+                iced_core::Size::new(360.0, 360.0),
+                iced_core::Font::MONOSPACE,
+                size,
+                LineHeight::default(),
+                Wrapping::WordOrGlyph,
+                &mut hl,
+            );
+            editor.highlight(iced_core::Font::MONOSPACE, &mut hl, |()| Default::default());
+            let _ = editor.scroll_metrics();
+            let _ = editor.selection();
+        }
+
+        for h in 320..=380 {
+            let height = h as f32;
+            editor.update(
+                iced_core::Size::new(360.0, height),
+                iced_core::Font::MONOSPACE,
+                size,
+                LineHeight::default(),
+                Wrapping::WordOrGlyph,
+                &mut hl,
+            );
+            editor.highlight(iced_core::Font::MONOSPACE, &mut hl, |()| Default::default());
+
+            editor.update(
+                iced_core::Size::new(360.0, (height - 14.0).max(1.0)),
+                iced_core::Font::MONOSPACE,
+                size,
+                LineHeight::default(),
+                Wrapping::None,
+                &mut hl,
+            );
+            editor.highlight(iced_core::Font::MONOSPACE, &mut hl, |()| Default::default());
+        }
+    }
+
+    #[test]
+    fn scrolling_up_at_top_keeps_scroll_clamped_at_zero() {
+        use iced_core::text::editor::Editor as _;
+
+        let mut editor = laid_out(&"line\n".repeat(80));
+        assert_eq!(editor.scroll_position(), (0, 0.0, 0.0));
+
+        editor.perform(Action::Scroll { lines: -4 });
+        assert_eq!(editor.scroll_position(), (0, 0.0, 0.0));
+
+        editor.perform(Action::Scroll { lines: 6 });
+        assert!(editor.scroll_position().0 > 0 || editor.scroll_position().1 > 0.0);
+
+        editor.perform(Action::Scroll { lines: -40 });
+        assert_eq!(editor.scroll_position(), (0, 0.0, 0.0));
     }
 }

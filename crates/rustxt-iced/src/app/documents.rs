@@ -346,7 +346,7 @@ impl App {
             }
             Message::Tick => {
                 if let Some(doc) = self.docs.get_mut(self.active) {
-                    doc.restore_viewport();
+                    doc.restore_viewport(self.config.editor.word_wrap);
                 }
                 if self
                     .search_dirty

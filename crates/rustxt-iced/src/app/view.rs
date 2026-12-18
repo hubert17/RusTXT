@@ -41,7 +41,7 @@ pub(super) const EDITOR_TOP_INSET: f32 = 12.0;
 
 pub(super) fn editor_top_offset(scroll_line: usize, scroll_vertical: f32) -> f32 {
     if scroll_line == 0 {
-        (EDITOR_TOP_INSET - scroll_vertical).max(0.0)
+        (EDITOR_TOP_INSET - scroll_vertical.max(0.0)).max(0.0)
     } else {
         0.0
     }
@@ -1342,6 +1342,7 @@ mod tests {
 
     #[test]
     fn editor_top_offset_applies_at_top_and_collapses_when_scrolled() {
+        assert_eq!(editor_top_offset(0, -76.0), EDITOR_TOP_INSET);
         assert_eq!(editor_top_offset(0, 0.0), EDITOR_TOP_INSET);
         assert_eq!(editor_top_offset(0, 5.0), EDITOR_TOP_INSET - 5.0);
         assert_eq!(editor_top_offset(0, 12.0), 0.0);

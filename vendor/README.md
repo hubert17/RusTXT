@@ -13,6 +13,8 @@ are included. Workspace `[patch.crates-io]` entries pin the copies reproducibly.
 - Expose logical-line/pixel scroll position and restoration after layout.
 - Report resolved word/line selection bounds in `cursor()` so double-click and triple-click selections match `selection_bounds()`.
 - Run `shape_as_needed` eagerly in `move_to` when bounds are known so viewport scroll and selection geometry reflect programmatic jumps before `layout`.
+- Guard `highlight` against uncached line layouts or out-of-range scroll indices during wrap/bounds changes, and clear horizontal scroll when restoring viewport with wrapping enabled.
+- Ignore upward `Action::Scroll` when already at the top and normalize scroll immediately via `shape_until_scroll` when bounds are known so viewports and insets stay clamped on the same frame.
 
 `iced_widget/src/text_editor.rs`:
 
