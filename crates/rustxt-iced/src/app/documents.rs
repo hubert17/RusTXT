@@ -147,7 +147,6 @@ impl App {
             storage.update_layout(&order, active_id)
         })?;
         *closed = storage.closed_documents()?;
-        self.sync_macos_recent();
         Ok(())
     }
     /// Write what changed since the last tick inside a single transaction:
@@ -511,7 +510,7 @@ impl App {
                 let (_, _, max_scroll_x) = top_tabs_layout(
                     self.docs.len(),
                     self.window_size.width,
-                    self.shows_root_menu_button(),
+                    !self.config.window.menu_bar,
                 );
                 let step = TOP_TAB_WIDTH + TOP_TAB_SPACING;
                 let next = (self.top_tabs_scroll_x + dir as f32 * step).clamp(0.0, max_scroll_x);
@@ -597,7 +596,6 @@ impl App {
                                     .storage
                                     .closed_documents()
                                     .map(|closed| self.closed = closed);
-                                self.sync_macos_recent();
                                 self.report(result);
                                 self.report(Err(format!(
                                     "{} is already open in another tab. Close it first to reopen the unsaved draft.",
@@ -817,7 +815,7 @@ impl App {
                 let (overflows, viewport_w, max_scroll_x) = top_tabs_layout(
                     self.docs.len(),
                     self.window_size.width,
-                    self.shows_root_menu_button(),
+                    !self.config.window.menu_bar,
                 );
                 if !overflows {
                     self.top_tabs_scroll_x = 0.0;

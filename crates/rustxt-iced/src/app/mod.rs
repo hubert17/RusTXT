@@ -130,7 +130,6 @@ pub fn run() -> iced::Result {
         .decorated(desktop::running_on_tiling_compositor());
     let state = RefCell::new(Some(app));
     crate::macos_open::install();
-    crate::macos_menu::install();
     iced::application(
         move || {
             (
@@ -228,8 +227,6 @@ pub struct App {
     tab_dragging: bool,
     modifiers: keyboard::Modifiers,
     association_status: crate::associations::AssociationStatus,
-    #[cfg(target_os = "macos")]
-    macos_menu_flags: Option<crate::macos_menu::MenuFlags>,
 }
 
 impl App {
@@ -359,8 +356,6 @@ impl App {
             tab_dragging: false,
             modifiers: keyboard::Modifiers::default(),
             association_status: crate::associations::initial_status(),
-            #[cfg(target_os = "macos")]
-            macos_menu_flags: None,
         };
         for path in arguments {
             app.open_path(path);
@@ -374,41 +369,8 @@ impl App {
         app.persist()?;
         app.apply_appearance();
         app.selection = app.doc().selected_range();
-        app.sync_macos_flags();
-        app.sync_macos_recent();
         Ok(app)
     }
-    pub(super) fn shows_in_window_menu_bar(&self) -> bool {
-        !cfg!(target_os = "macos") && self.config.window.menu_bar
-    }
-    pub(super) fn shows_root_menu_button(&self) -> bool {
-        !cfg!(target_os = "macos") && !self.config.window.menu_bar
-    }
-    #[cfg(target_os = "macos")]
-    fn sync_macos_flags(&mut self) {
-        let Some(doc) = self.docs.get(self.active) else {
-            return;
-        };
-        let flags = crate::macos_menu::MenuFlags {
-            can_undo: doc.can_undo(),
-            can_redo: doc.can_redo(),
-            has_selection: !self.selection.is_empty(),
-            status_bar: self.config.window.status_bar,
-            word_wrap: self.config.editor.word_wrap,
-        };
-        if self.macos_menu_flags != Some(flags) {
-            self.macos_menu_flags = Some(flags);
-            crate::macos_menu::sync_flags(flags);
-        }
-    }
-    #[cfg(not(target_os = "macos"))]
-    fn sync_macos_flags(&mut self) {}
-    #[cfg(target_os = "macos")]
-    pub(super) fn sync_macos_recent(&self) {
-        crate::macos_menu::sync_recent(&self.closed);
-    }
-    #[cfg(not(target_os = "macos"))]
-    pub(super) fn sync_macos_recent(&self) {}
     fn colors(&self) -> crate::style::Resolver<'_> {
         crate::style::Resolver::new(&self.color_cache, self.ui_palette.as_ref())
     }
@@ -454,7 +416,6 @@ impl App {
         let mut subs = vec![
             window::events().map(|(_, event)| Message::Window(event)),
             crate::macos_open::subscription().map(Message::OpenExternal),
-            crate::macos_menu::subscription(),
             iced::Subscription::run(watch_stream).map(|event| match event {
                 WatchEvent::Config => Message::ConfigChanged,
                 WatchEvent::Inbox => Message::InboxReady,
@@ -558,7 +519,6 @@ impl App {
                     }
                 }
             }
-            self.sync_macos_flags();
         }
         task
     }
@@ -994,19 +954,5 @@ mod tests {
         assert_eq!(parsed.len(), 2);
         assert!(parsed[0].ends_with("note.txt"));
         assert!(parsed[1].ends_with("مرحبا.txt"));
-    }
-
-    #[test]
-    fn in_window_menu_visibility_matches_platform_and_config() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = crate::app::documents::tests::test_app(dir.path());
-
-        let _ = app.update(Message::MenuBar(false));
-        assert!(!app.shows_in_window_menu_bar());
-        assert_eq!(app.shows_root_menu_button(), !cfg!(target_os = "macos"));
-
-        let _ = app.update(Message::MenuBar(true));
-        assert_eq!(app.shows_in_window_menu_bar(), !cfg!(target_os = "macos"));
-        assert!(!app.shows_root_menu_button());
     }
 }

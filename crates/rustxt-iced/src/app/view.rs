@@ -327,8 +327,8 @@ impl App {
         } else {
             "Switch to dark theme"
         };
-        let show_menu_bar = self.shows_in_window_menu_bar();
-        let show_menu_button = self.shows_root_menu_button();
+        let show_menu_bar = self.config.window.menu_bar;
+        let show_menu_button = !show_menu_bar;
         let sidebar_width =
             super::clamped_sidebar_width(self.sidebar_width, self.window_size.width);
         let status_bar_width = match self.config.window.tab_position {
@@ -866,7 +866,7 @@ impl App {
                 ))
                 .into();
         }
-        if !cfg!(target_os = "macos") && (self.root_menu || self.menu.is_some()) {
+        if self.root_menu || self.menu.is_some() {
             root = root.push(widget::opaque(
                 widget::mouse_area(container(space::vertical()).width(Fill).height(Fill))
                     .on_press(Message::CloseMenu),

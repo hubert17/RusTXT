@@ -345,23 +345,24 @@ impl App {
                 .into(),
             ));
         }
-        appearance_items = appearance_items.push(separator()).push(setting(
-            colors,
-            "Tab position",
-            "Top (oldest to newest) or left sidebar (newest at top)".into(),
-            pick_list(
-                [choice("top"), choice("left")],
-                Some(choice(tab_position)),
-                |choice: Choice| Message::TabPosition(choice.value),
-            )
-            .text_size(UI)
-            .padding(4)
-            .style(pick_style)
-            .into(),
-        ));
-        #[cfg(not(target_os = "macos"))]
-        {
-            appearance_items = appearance_items.push(separator()).push(setting(
+        appearance_items = appearance_items
+            .push(separator())
+            .push(setting(
+                colors,
+                "Tab position",
+                "Top (oldest to newest) or left sidebar (newest at top)".into(),
+                pick_list(
+                    [choice("top"), choice("left")],
+                    Some(choice(tab_position)),
+                    |choice: Choice| Message::TabPosition(choice.value),
+                )
+                .text_size(UI)
+                .padding(4)
+                .style(pick_style)
+                .into(),
+            ))
+            .push(separator())
+            .push(setting(
                 colors,
                 "Menu bar",
                 "Show File, Edit, View and Settings bar; when hidden, use the menu button".into(),
@@ -371,7 +372,6 @@ impl App {
                     .on_toggle(Message::MenuBar)
                     .into(),
             ));
-        }
         let appearance = settings_group(colors, appearance_items.into());
         let round = move |theme: &Theme, status| {
             let mut style = colors.get(theme).flat(status, true);
