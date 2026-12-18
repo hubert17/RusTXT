@@ -373,6 +373,13 @@ impl editor::Editor for Editor {
     }
 
     fn perform(&mut self, action: Action) {
+        if let Action::Scroll { lines } = action {
+            let scroll = self.buffer().scroll();
+            if lines == 0 || (lines < 0 && scroll.line == 0 && scroll.vertical <= 0.0) {
+                return;
+            }
+        }
+
         let mut font_system =
             text::font_system().write().expect("Write font system");
 
@@ -565,14 +572,8 @@ impl editor::Editor for Editor {
                     }
                 }
                 Action::Scroll { lines } => {
-                    let buffer = buffer_from_editor(editor);
-                    let scroll = buffer.scroll();
-                    if lines == 0
-                        || (lines < 0 && scroll.line == 0 && scroll.vertical <= 0.0)
-                    {
-                        return;
-                    }
-                    let line_height = buffer.metrics().line_height;
+                    let line_height =
+                        buffer_from_editor(editor).metrics().line_height;
                     editor.action(
                         font_system.raw(),
                         cosmic_text::Action::Scroll {

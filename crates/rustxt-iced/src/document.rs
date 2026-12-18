@@ -396,6 +396,12 @@ impl Document {
     }
 
     pub fn action(&mut self, action: Action) {
+        if let Action::Scroll { lines } = action {
+            let (line, vertical, _) = self.content().scroll_position();
+            if lines == 0 || (lines < 0 && line == 0 && vertical <= 0.0) {
+                return;
+            }
+        }
         self.restore_scroll = None;
         self.view_dirty = true;
         let action = normalize_action(action);
@@ -1451,14 +1457,26 @@ mod regression_tests {
         let mut editor = laid_out(&"line\n".repeat(80));
         assert_eq!(editor.scroll_position(), (0, 0.0, 0.0));
 
+        let before = editor.downgrade();
         editor.perform(Action::Scroll { lines: -4 });
         assert_eq!(editor.scroll_position(), (0, 0.0, 0.0));
+        assert!(
+            before.upgrade().is_some(),
+            "no-op upward scroll at top should skip Arc rebuild and damage"
+        );
 
         editor.perform(Action::Scroll { lines: 6 });
         assert!(editor.scroll_position().0 > 0 || editor.scroll_position().1 > 0.0);
 
         editor.perform(Action::Scroll { lines: -40 });
         assert_eq!(editor.scroll_position(), (0, 0.0, 0.0));
+
+        let mut doc = Document::new(DocumentState::untitled(std::iter::empty(), LineEnding::Lf));
+        doc.replace(0..0, &"line\n".repeat(10));
+        doc.restore_viewport(true);
+        doc.view_dirty = false;
+        doc.action(Action::Scroll { lines: -4 });
+        assert!(!doc.view_dirty);
     }
 
     #[test]

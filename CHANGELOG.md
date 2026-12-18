@@ -7,6 +7,20 @@ accompany each GitHub Release live in `docs/releases/<version>.md`.
 
 ## [Unreleased]
 
+## [0.7.6] - 2026-12-18
+
+### Fixed
+
+- Fixed crash when toggling Word wrap on/off with lazy-loaded inactive tabs, and guarded `Editor::highlight` and `set_scroll_position` against uncached layouts, out-of-range scroll lines, and stale horizontal offsets.
+- Fixed top-of-document overscroll bounce when wheeling up at `scroll == 0`, clamped `editor_top_offset` against negative vertical offsets, and made no-op upward wheel at the top zero-work.
+- Fixed residual ghost text pixels in the `12 px` top-inset strip on `iced_tiny_skia` partial redraws by reporting finite `clip_bounds` for `Text::Editor` damage and culling.
+- Fixed vertical scrollbar jitter and full-line snapping by enabling smooth sub-line dragging, estimating unshaped wrapped lines in `O(1)`, latching thumb geometry during drags, and deduplicating unchanged move events.
+
+### Changed
+
+- Kept the standard arrow cursor while hovering or dragging editor scrollbars instead of switching to grab/crosshair cursors.
+- Skipped redundant selection-range and search-position scans on pure scroll messages.
+
 ## [0.7.5] - 2026-12-18
 
 ### Changed

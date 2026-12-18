@@ -506,14 +506,25 @@ impl App {
             // Only reachable between `iced::exit()` and shutdown.
             return Task::none();
         }
+        let pure_scroll = matches!(
+            &message,
+            Message::ScrollVertical(_)
+                | Message::ScrollHorizontal(_)
+                | Message::ScrollHorizontalBy(_)
+                | Message::SidebarScroll(_)
+                | Message::TopTabsScroll(_)
+                | Message::Action(iced::widget::text_editor::Action::Scroll { .. })
+        );
         let task = self.handle(message);
-        if let Some(doc) = self.docs.get(self.active) {
-            self.selection = doc.selected_range();
-            if self.find_open {
-                if self.search.all_tabs {
-                    self.search.locate_all(self.active, &self.selection);
-                } else {
-                    self.search.locate(&self.selection);
+        if !pure_scroll {
+            if let Some(doc) = self.docs.get(self.active) {
+                self.selection = doc.selected_range();
+                if self.find_open {
+                    if self.search.all_tabs {
+                        self.search.locate_all(self.active, &self.selection);
+                    } else {
+                        self.search.locate(&self.selection);
+                    }
                 }
             }
         }
