@@ -7,6 +7,19 @@ accompany each GitHub Release live in `docs/releases/<version>.md`.
 
 ## [Unreleased]
 
+## [0.7.8] - 2026-12-19
+
+### Fixed
+
+- Fixed macOS `SIGABRT` crash when scrolling long text in `tiny-skia` (`IntSize::to_int_rect` unwrap on `None`) by routing `draw_pixmap` calls through `draw_pixmap_safe` with checked bounds and viewport culling, rejecting non-finite or out-of-range glyph positions, passing `None` instead of `Some(f32::INFINITY)` to `cosmic_text::Buffer::set_size`, and hardening `iced_graphics`, `iced_tiny_skia`, and `iced_widget` against non-finite and degenerate values.
+- Fixed disappearing horizontal scrollbar thumb by reading live post-layout `scroll_metrics()` in `EditorScrollbar` and estimating unshaped line widths in `O(1)` inside `content_width`.
+- Silenced the macOS-only `Message::Titlebar` dead-code warning with `#[cfg(not(target_os = "macos"))]`.
+
+### Changed
+
+- Added a best-effort panic hook that writes crash details to `~/.cache/rustxt/crash.log` (platform cache directory).
+- Reused `SwashCache` on `iced_tiny_skia::text::Pipeline` and kept a stable stack slot for the editor bottom fade overlay.
+
 ## [0.7.7] - 2026-12-19
 
 ### Changed
