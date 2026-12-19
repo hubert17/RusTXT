@@ -1596,4 +1596,54 @@ mod regression_tests {
         let line = editor.line(cursor.position.line).unwrap();
         assert!(line.text.is_char_boundary(cursor.position.column));
     }
+
+    #[test]
+    fn content_width_includes_unshaped_offscreen_lines_and_wrap_toggle() {
+        use iced_core::text::{editor::Editor as _, highlighter::PlainText, LineHeight, Wrapping};
+
+        let mut text = "short\n".repeat(40);
+        text.push_str(&"x".repeat(200));
+        let mut editor = iced_graphics::text::Editor::with_text(&text);
+        let mut hl = PlainText;
+
+        editor.update(
+            iced_core::Size::new(300.0, 120.0),
+            iced_core::Font::MONOSPACE,
+            iced_core::Pixels(14.0),
+            LineHeight::default(),
+            Wrapping::None,
+            &mut hl,
+        );
+        let (_, _, _, _, vw, cw) = editor.scroll_metrics();
+        assert_eq!(vw, 300.0);
+        assert!(
+            cw > vw,
+            "expected off-screen wide line to expand content_width ({cw} > {vw})"
+        );
+
+        editor.update(
+            iced_core::Size::new(300.0, 120.0),
+            iced_core::Font::MONOSPACE,
+            iced_core::Pixels(14.0),
+            LineHeight::default(),
+            Wrapping::WordOrGlyph,
+            &mut hl,
+        );
+        let (_, _, _, _, vw_wrapped, cw_wrapped) = editor.scroll_metrics();
+        assert_eq!(cw_wrapped, vw_wrapped);
+
+        editor.update(
+            iced_core::Size::new(300.0, 120.0),
+            iced_core::Font::MONOSPACE,
+            iced_core::Pixels(14.0),
+            LineHeight::default(),
+            Wrapping::None,
+            &mut hl,
+        );
+        let (_, _, _, _, vw_unwrapped, cw_unwrapped) = editor.scroll_metrics();
+        assert!(
+            cw_unwrapped > vw_unwrapped,
+            "expected toggling wrap off to immediately restore content_width ({cw_unwrapped} > {vw_unwrapped})"
+        );
+    }
 }

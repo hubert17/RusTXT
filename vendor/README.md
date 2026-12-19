@@ -17,6 +17,7 @@ are included. Workspace `[patch.crates-io]` entries pin the copies reproducibly.
 - Ignore upward `Action::Scroll` when already at the top and normalize scroll immediately via `shape_until_scroll` when bounds are known so viewports and insets stay clamped on the same frame.
 - Allow smooth sub-line offsets in `scroll_to_vertical_fraction` and estimate unshaped wrapped line counts in O(1) to prevent scrollbar drag jitter and jumps.
 - Guard `set_scroll_position`, `scroll_to_vertical_fraction`, `scroll_to_horizontal_fraction`, and `scroll_horizontal_by` against non-finite values, clamp `move_to` positions to valid lines and UTF-8 char boundaries, and pass `None` instead of `Some(f32::INFINITY)` to `cosmic_text::Buffer::set_size`.
+- Guard `content_width` against non-finite scroll/layout widths and estimate unshaped line widths in O(1) so off-screen wide lines keep the horizontal scrollbar thumb visible.
 
 `iced_graphics/src/text.rs`, `iced_graphics/src/text/paragraph.rs`, `iced_graphics/src/text/cache.rs`:
 

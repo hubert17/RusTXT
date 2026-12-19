@@ -966,18 +966,30 @@ fn content_width(buffer: &cosmic_text::Buffer, viewport_width: f32) -> f32 {
     if buffer.wrap() != cosmic_text::Wrap::None {
         return viewport_width;
     }
-    let scroll_x = buffer.scroll().horizontal;
-    let max_runs = buffer.layout_runs().map(|r| r.line_w).fold(0.0_f32, f32::max);
-    let max_shaped = buffer
-        .lines
-        .iter()
-        .filter_map(|line| {
-            line.layout_opt()
-                .as_ref()
-                .map(|layout| layout.iter().map(|ll| ll.w).fold(0.0_f32, f32::max))
-        })
+    let scroll_x = if buffer.scroll().horizontal.is_finite() {
+        buffer.scroll().horizontal.max(0.0)
+    } else {
+        0.0
+    };
+    let char_width = (buffer.metrics().font_size * 0.58).max(1.0);
+    let mut max_w = buffer
+        .layout_runs()
+        .map(|r| r.line_w)
+        .filter(|w| w.is_finite())
         .fold(0.0_f32, f32::max);
-    let max_w = max_runs.max(max_shaped);
+    for line in &buffer.lines {
+        if let Some(layout) = line.layout_opt().as_ref() {
+            let w = layout
+                .iter()
+                .map(|ll| ll.w)
+                .filter(|w| w.is_finite())
+                .fold(0.0_f32, f32::max);
+            max_w = max_w.max(w);
+        } else if (line.text().len() as f32) * char_width > max_w {
+            let est = (line.text().chars().count() as f32) * char_width;
+            max_w = max_w.max(est);
+        }
+    }
     if max_w > viewport_width {
         (max_w + 24.0).max(scroll_x + viewport_width)
     } else {

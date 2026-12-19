@@ -5,6 +5,7 @@ use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer::{self, Quad};
 use iced::advanced::widget::tree::{self, Tree};
 use iced::advanced::{Clipboard, Shell, Widget};
+use iced::widget::text_editor;
 use iced::{mouse, window, Border, Element, Event, Length, Rectangle, Size, Theme};
 
 pub const TRACK_THICKNESS: f32 = 14.0;
@@ -38,7 +39,14 @@ pub fn thumb_geometry(
     content: f32,
     track_len: f32,
 ) -> Option<(f32, f32)> {
-    if content <= viewport + 0.5 || viewport <= 0.0 || track_len <= TRACK_PADDING * 2.0 {
+    if !offset.is_finite()
+        || !viewport.is_finite()
+        || !content.is_finite()
+        || !track_len.is_finite()
+        || content <= viewport + 0.5
+        || viewport <= 0.0
+        || track_len <= TRACK_PADDING * 2.0
+    {
         return None;
     }
     let usable = track_len - TRACK_PADDING * 2.0;
@@ -71,9 +79,7 @@ pub fn corner_style(colors: Colors) -> iced::widget::container::Style {
 
 pub struct EditorScrollbar<'a, Message> {
     axis: Axis,
-    offset: f32,
-    viewport: f32,
-    content: f32,
+    content: &'a text_editor::Content,
     colors: Resolver<'a>,
     on_scroll_to: Box<dyn Fn(f32) -> Message + 'a>,
     on_wheel: Box<dyn Fn(f32) -> Message + 'a>,
@@ -82,21 +88,25 @@ pub struct EditorScrollbar<'a, Message> {
 impl<'a, Message> EditorScrollbar<'a, Message> {
     pub fn new(
         axis: Axis,
-        offset: f32,
-        viewport: f32,
-        content: f32,
+        content: &'a text_editor::Content,
         colors: Resolver<'a>,
         on_scroll_to: impl Fn(f32) -> Message + 'a,
         on_wheel: impl Fn(f32) -> Message + 'a,
     ) -> Self {
         Self {
             axis,
-            offset,
-            viewport,
             content,
             colors,
             on_scroll_to: Box::new(on_scroll_to),
             on_wheel: Box::new(on_wheel),
+        }
+    }
+
+    fn metrics(&self) -> (f32, f32, f32) {
+        let m = self.content.scroll_metrics();
+        match self.axis {
+            Axis::Vertical => (m.scroll_lines, m.visible_lines, m.total_lines),
+            Axis::Horizontal => (m.scroll_x, m.viewport_width, m.content_width),
         }
     }
 
@@ -108,12 +118,8 @@ impl<'a, Message> EditorScrollbar<'a, Message> {
     }
 
     fn thumb_rect(&self, bounds: Rectangle) -> Option<Rectangle> {
-        let (start, len) = thumb_geometry(
-            self.offset,
-            self.viewport,
-            self.content,
-            self.track_len(bounds),
-        )?;
+        let (offset, viewport, content) = self.metrics();
+        let (start, len) = thumb_geometry(offset, viewport, content, self.track_len(bounds))?;
         Some(match self.axis {
             Axis::Vertical => Rectangle {
                 x: bounds.x + (bounds.width - THUMB_THICKNESS) * 0.5,
@@ -251,8 +257,8 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorScrollbar<'_, Mes
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 if let Some(pos) = cursor.position_in(bounds) {
                     let track_len = self.track_len(bounds);
-                    if let Some((start, len)) =
-                        thumb_geometry(self.offset, self.viewport, self.content, track_len)
+                    let (offset, viewport, content) = self.metrics();
+                    if let Some((start, len)) = thumb_geometry(offset, viewport, content, track_len)
                     {
                         let coord = match self.axis {
                             Axis::Vertical => pos.y,
@@ -360,6 +366,10 @@ mod tests {
     fn thumb_hides_when_content_fits_and_clamps_minimum_length() {
         assert_eq!(thumb_geometry(0.0, 20.0, 20.0, 400.0), None);
         assert_eq!(thumb_geometry(0.0, 20.0, 12.0, 400.0), None);
+        assert_eq!(thumb_geometry(f32::NAN, 20.0, 100.0, 400.0), None);
+        assert_eq!(thumb_geometry(0.0, f32::INFINITY, 100.0, 400.0), None);
+        assert_eq!(thumb_geometry(0.0, 20.0, f32::NAN, 400.0), None);
+        assert_eq!(thumb_geometry(0.0, 20.0, 100.0, f32::INFINITY), None);
 
         let (start_top, len) = thumb_geometry(0.0, 10.0, 100.0, 400.0).unwrap();
         assert_eq!(start_top, TRACK_PADDING);

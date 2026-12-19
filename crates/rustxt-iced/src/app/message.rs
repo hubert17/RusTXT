@@ -79,6 +79,7 @@ pub enum Message {
     FontFilter(String),
     FontChosen(String),
     Zoom(u32),
+    #[cfg(not(target_os = "macos"))]
     Titlebar(String),
     TabPosition(String),
     MenuBar(bool),

@@ -287,9 +287,7 @@ impl App {
         }
         let v_scrollbar = scrollbar::EditorScrollbar::new(
             scrollbar::Axis::Vertical,
-            metrics.scroll_lines,
-            metrics.visible_lines,
-            metrics.total_lines,
+            doc.content(),
             colors,
             Message::ScrollVertical,
             |lines| {
@@ -303,9 +301,7 @@ impl App {
         if !self.config.editor.word_wrap {
             let h_scrollbar = scrollbar::EditorScrollbar::new(
                 scrollbar::Axis::Horizontal,
-                metrics.scroll_x,
-                metrics.viewport_width,
-                metrics.content_width,
+                doc.content(),
                 colors,
                 Message::ScrollHorizontal,
                 Message::ScrollHorizontalBy,

@@ -621,13 +621,14 @@ impl App {
             | Message::ResetFont
             | Message::ApplyFont
             | Message::Zoom(_)
-            | Message::Titlebar(_)
             | Message::TabPosition(_)
             | Message::MenuBar(_)
             | Message::RegisterAssociation
             | Message::UnregisterAssociation
             | Message::OpenDefaultApps
             | Message::AssociationUpdated(_) => self.update_settings(message),
+            #[cfg(not(target_os = "macos"))]
+            Message::Titlebar(_) => self.update_settings(message),
             Message::ToggleReplace
             | Message::Find(_)
             | Message::Query(_)

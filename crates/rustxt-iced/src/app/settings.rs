@@ -6,14 +6,18 @@ use crate::{
     icons::{icon, Icon},
     platform::bold_font,
 };
+#[cfg(not(target_os = "macos"))]
+use iced::window;
 use iced::{
     widget::{
         self, button, column, container, pick_list, row, scrollable, space, text, text_input,
         toggler,
     },
-    window, Element, Fill, Font, Task, Theme,
+    Element, Fill, Font, Task, Theme,
 };
-use rustxt_core::{config, desktop};
+use rustxt_core::config;
+#[cfg(not(target_os = "macos"))]
+use rustxt_core::desktop;
 use std::time::Instant;
 
 /// Editor text size in points when no font is configured; shown in Settings.
@@ -177,6 +181,7 @@ impl App {
                 self.apply_appearance();
                 self.settings_dirty = Some(Instant::now());
             }
+            #[cfg(not(target_os = "macos"))]
             Message::Titlebar(value) => {
                 let old = self
                     .config
