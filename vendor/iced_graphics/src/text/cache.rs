@@ -46,10 +46,11 @@ impl Cache {
             );
             let mut buffer = cosmic_text::Buffer::new(font_system, metrics);
 
+            let height = key.bounds.height.max(key.line_height);
             buffer.set_size(
                 font_system,
-                Some(key.bounds.width),
-                Some(key.bounds.height.max(key.line_height)),
+                key.bounds.width.is_finite().then_some(key.bounds.width),
+                height.is_finite().then_some(height),
             );
             buffer.set_text(
                 font_system,

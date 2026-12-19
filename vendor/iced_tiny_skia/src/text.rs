@@ -14,6 +14,7 @@ use std::collections::hash_map;
 #[derive(Debug)]
 pub struct Pipeline {
     glyph_cache: GlyphCache,
+    swash_cache: cosmic_text::SwashCache,
     cache: RefCell<Cache>,
 }
 
@@ -21,6 +22,7 @@ impl Pipeline {
     pub fn new() -> Self {
         Pipeline {
             glyph_cache: GlyphCache::new(),
+            swash_cache: cosmic_text::SwashCache::new(),
             cache: RefCell::new(Cache::new()),
         }
     }
@@ -54,6 +56,7 @@ impl Pipeline {
         draw(
             font_system.raw(),
             &mut self.glyph_cache,
+            &mut self.swash_cache,
             paragraph.buffer(),
             position,
             color,
@@ -81,6 +84,7 @@ impl Pipeline {
         draw(
             font_system.raw(),
             &mut self.glyph_cache,
+            &mut self.swash_cache,
             editor.buffer(),
             position,
             color,
@@ -142,6 +146,7 @@ impl Pipeline {
         draw(
             font_system,
             &mut self.glyph_cache,
+            &mut self.swash_cache,
             &entry.buffer,
             Point::new(x, y),
             color,
@@ -165,6 +170,7 @@ impl Pipeline {
         draw(
             font_system.raw(),
             &mut self.glyph_cache,
+            &mut self.swash_cache,
             buffer,
             position,
             color,
@@ -183,6 +189,7 @@ impl Pipeline {
 fn draw(
     font_system: &mut cosmic_text::FontSystem,
     glyph_cache: &mut GlyphCache,
+    swash: &mut cosmic_text::SwashCache,
     buffer: &cosmic_text::Buffer,
     position: Point,
     color: Color,
@@ -190,29 +197,78 @@ fn draw(
     clip_mask: Option<&tiny_skia::Mask>,
     transformation: Transformation,
 ) {
-    let position = Point::new(position.x - buffer.scroll().horizontal, position.y) * transformation;
+    let scale = transformation.scale_factor();
+    if !scale.is_finite()
+        || scale <= 0.0
+        || !position.x.is_finite()
+        || !position.y.is_finite()
+    {
+        return;
+    }
 
-    let mut swash = cosmic_text::SwashCache::new();
+    let scroll_x = buffer.scroll().horizontal;
+    let position = Point::new(
+        position.x - if scroll_x.is_finite() { scroll_x } else { 0.0 },
+        position.y,
+    ) * transformation;
+
+    if !position.x.is_finite() || !position.y.is_finite() {
+        return;
+    }
 
     for run in buffer.layout_runs() {
+        if !run.line_y.is_finite() {
+            continue;
+        }
+        let line_y = (run.line_y * scale).round();
+        if !line_y.is_finite() || line_y.abs() >= 1e9 {
+            continue;
+        }
+
         for glyph in run.glyphs {
-            let physical_glyph = glyph.physical(
-                (position.x, position.y),
-                transformation.scale_factor(),
-            );
+            if !glyph.x.is_finite()
+                || !glyph.y.is_finite()
+                || !glyph.x_offset.is_finite()
+                || !glyph.y_offset.is_finite()
+                || !glyph.font_size.is_finite()
+                || glyph.font_size <= 0.0
+            {
+                continue;
+            }
+
+            let phys_x = (glyph.x + glyph.font_size * glyph.x_offset)
+                .mul_add(scale, position.x);
+            let phys_y = (glyph.y - glyph.font_size * glyph.y_offset)
+                .mul_add(scale, position.y);
+            if !phys_x.is_finite()
+                || !phys_y.is_finite()
+                || phys_x.abs() >= 1e9
+                || phys_y.abs() >= 1e9
+            {
+                continue;
+            }
+
+            let margin = (glyph.font_size * scale * 8.0).max(512.0);
+            if phys_x < -margin || phys_x > pixels.width() as f32 + margin {
+                continue;
+            }
+
+            let physical_glyph =
+                glyph.physical((position.x, position.y), scale);
 
             if let Some((buffer, placement)) = glyph_cache.allocate(
                 physical_glyph.cache_key,
                 glyph.color_opt.map(from_color).unwrap_or(color),
                 font_system,
-                &mut swash,
+                swash,
             ) {
-                let pixmap = tiny_skia::PixmapRef::from_bytes(
+                let Some(pixmap) = tiny_skia::PixmapRef::from_bytes(
                     buffer,
                     placement.width,
                     placement.height,
-                )
-                .expect("Create glyph pixel map");
+                ) else {
+                    continue;
+                };
 
                 let opacity = color.a
                     * glyph
@@ -220,11 +276,15 @@ fn draw(
                         .map(|c| c.a() as f32 / 255.0)
                         .unwrap_or(1.0);
 
-                pixels.draw_pixmap(
-                    physical_glyph.x + placement.left,
-                    physical_glyph.y - placement.top
-                        + (run.line_y * transformation.scale_factor()).round()
-                            as i32,
+                let gx =
+                    i64::from(physical_glyph.x) + i64::from(placement.left);
+                let gy = i64::from(physical_glyph.y) - i64::from(placement.top)
+                    + line_y as i64;
+
+                crate::engine::draw_pixmap_safe(
+                    pixels,
+                    gx,
+                    gy,
                     pixmap,
                     &tiny_skia::PixmapPaint {
                         opacity,
@@ -276,8 +336,11 @@ impl GlyphCache {
             // TODO: Outline support
             let image = swash.get_image_uncached(font_system, cache_key)?;
 
-            let glyph_size = image.placement.width as usize
-                * image.placement.height as usize;
+            let Some(glyph_size) = (image.placement.width as usize)
+                .checked_mul(image.placement.height as usize)
+            else {
+                return None;
+            };
 
             if glyph_size == 0 {
                 return None;
@@ -287,6 +350,9 @@ impl GlyphCache {
 
             match image.content {
                 cosmic_text::SwashContent::Mask => {
+                    if image.data.len() < glyph_size {
+                        return None;
+                    }
                     let mut i = 0;
 
                     // TODO: Blend alpha
@@ -308,6 +374,12 @@ impl GlyphCache {
                     }
                 }
                 cosmic_text::SwashContent::Color => {
+                    if glyph_size
+                        .checked_mul(4)
+                        .is_none_or(|needed| image.data.len() < needed)
+                    {
+                        return None;
+                    }
                     let mut i = 0;
 
                     for _y in 0..image.placement.height {

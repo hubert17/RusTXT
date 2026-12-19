@@ -79,15 +79,15 @@ impl Renderer {
         for &damage_bounds in damage {
             let damage_bounds = damage_bounds * scale_factor;
 
-            let path = tiny_skia::PathBuilder::from_rect(
-                tiny_skia::Rect::from_xywh(
-                    damage_bounds.x,
-                    damage_bounds.y,
-                    damage_bounds.width,
-                    damage_bounds.height,
-                )
-                .expect("Create damage rectangle"),
-            );
+            let Some(damage_rect) = tiny_skia::Rect::from_xywh(
+                damage_bounds.x,
+                damage_bounds.y,
+                damage_bounds.width,
+                damage_bounds.height,
+            ) else {
+                continue;
+            };
+            let path = tiny_skia::PathBuilder::from_rect(damage_rect);
 
             pixels.fill_path(
                 &path,
@@ -728,5 +728,198 @@ mod redraw_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn rtl_paragraph_with_infinite_bounds_does_not_panic() {
+        use crate::core::alignment;
+        use crate::core::text::{
+            self, Alignment, LineHeight, Paragraph as _, Shaping, Wrapping,
+        };
+
+        let size = Size::new(320, 120);
+        let viewport = Viewport::with_physical_size(size, 2.0);
+        let mut pixels =
+            tiny_skia::Pixmap::new(size.width, size.height).unwrap();
+        let mut mask = tiny_skia::Mask::new(size.width, size.height).unwrap();
+        let full = Rectangle::with_size(viewport.logical_size());
+        let background = Color::from_rgb8(30, 30, 46);
+
+        for align_x in [Alignment::Left, Alignment::Center, Alignment::Right] {
+            let mut renderer = Renderer::new(Font::DEFAULT, Pixels(14.0));
+            let paragraph = graphics::text::Paragraph::with_text(text::Text {
+                content: "مرحبا بالعالم",
+                bounds: Size::INFINITE,
+                size: Pixels(14.0),
+                line_height: LineHeight::default(),
+                font: Font::DEFAULT,
+                align_x,
+                align_y: alignment::Vertical::Top,
+                shaping: Shaping::Advanced,
+                wrapping: Wrapping::None,
+            });
+            crate::core::text::Renderer::fill_paragraph(
+                &mut renderer,
+                &paragraph,
+                Point::new(10.0, 10.0),
+                Color::WHITE,
+                full,
+            );
+            renderer.draw(
+                &mut pixels.as_mut(),
+                &mut mask,
+                &viewport,
+                &[full],
+                background,
+            );
+        }
+    }
+
+    #[test]
+    fn extreme_and_non_finite_text_positions_do_not_panic() {
+        use crate::core::text::{self, Editor as _, LineHeight, Wrapping};
+        use std::sync::Arc;
+
+        let size = Size::new(240, 120);
+        let viewport = Viewport::with_physical_size(size, 2.0);
+        let mut pixels =
+            tiny_skia::Pixmap::new(size.width, size.height).unwrap();
+        let mut mask = tiny_skia::Mask::new(size.width, size.height).unwrap();
+        let full = Rectangle::with_size(viewport.logical_size());
+        let background = Color::from_rgb8(30, 30, 46);
+
+        let mut editor = graphics::text::Editor::with_text("hello world\n");
+        editor.update(
+            Size::new(200.0, 100.0),
+            Font::MONOSPACE,
+            Pixels(14.0),
+            LineHeight::default(),
+            Wrapping::None,
+            &mut text::highlighter::PlainText,
+        );
+        editor.set_scroll_position(0, 0.0, 3e9);
+
+        let raw_buf = Arc::new(editor.buffer().clone());
+
+        for pos in [
+            Point::new(f32::INFINITY, 0.0),
+            Point::new(f32::NEG_INFINITY, 0.0),
+            Point::new(f32::NAN, f32::NAN),
+            Point::new(3e9, -3e9),
+            Point::new(-3e9, 3e9),
+        ] {
+            let mut renderer = Renderer::new(Font::DEFAULT, Pixels(14.0));
+            crate::core::text::Renderer::fill_editor(
+                &mut renderer,
+                &editor,
+                pos,
+                Color::WHITE,
+                full,
+            );
+            graphics::text::Renderer::fill_raw(
+                &mut renderer,
+                graphics::text::Raw {
+                    buffer: Arc::downgrade(&raw_buf),
+                    position: pos,
+                    color: Color::WHITE,
+                    clip_bounds: full,
+                },
+            );
+            renderer.draw(
+                &mut pixels.as_mut(),
+                &mut mask,
+                &viewport,
+                &[full],
+                background,
+            );
+        }
+    }
+
+    #[test]
+    fn degenerate_quads_and_clip_bounds_do_not_panic() {
+        use crate::core::{Background, Border, Gradient, Radians};
+
+        let size = Size::new(200, 100);
+        let viewport = Viewport::with_physical_size(size, 1.0);
+        let mut pixels =
+            tiny_skia::Pixmap::new(size.width, size.height).unwrap();
+        let mut mask = tiny_skia::Mask::new(size.width, size.height).unwrap();
+        let full = Rectangle::with_size(viewport.logical_size());
+        let background = Color::from_rgb8(30, 30, 46);
+        let mut renderer = Renderer::new(Font::DEFAULT, Pixels(14.0));
+
+        // Zero-height linear gradient
+        let gradient = Gradient::Linear(
+            crate::core::gradient::Linear::new(Radians(0.0))
+                .add_stop(0.0, Color::BLACK)
+                .add_stop(1.0, Color::WHITE),
+        );
+        crate::core::Renderer::fill_quad(
+            &mut renderer,
+            renderer::Quad {
+                bounds: Rectangle {
+                    x: 10.0,
+                    y: 10.0,
+                    width: 100.0,
+                    height: 0.0,
+                },
+                ..Default::default()
+            },
+            Background::Gradient(gradient),
+        );
+
+        // Sub-pixel non-simple border (width < 1.0 triggers Pixmap::new(0, 0))
+        crate::core::Renderer::fill_quad(
+            &mut renderer,
+            renderer::Quad {
+                bounds: Rectangle {
+                    x: 10.0,
+                    y: 20.0,
+                    width: 0.4,
+                    height: 0.4,
+                },
+                border: Border {
+                    color: Color::WHITE,
+                    width: 0.4,
+                    radius: 0.1.into(),
+                },
+                ..Default::default()
+            },
+            Color::BLACK,
+        );
+
+        // Non-finite quad bounds
+        crate::core::Renderer::fill_quad(
+            &mut renderer,
+            renderer::Quad {
+                bounds: Rectangle {
+                    x: f32::NAN,
+                    y: f32::INFINITY,
+                    width: 10.0,
+                    height: 10.0,
+                },
+                ..Default::default()
+            },
+            Color::WHITE,
+        );
+
+        renderer.draw(
+            &mut pixels.as_mut(),
+            &mut mask,
+            &viewport,
+            &[full],
+            background,
+        );
+
+        // Degenerate clip mask bounds must not panic
+        engine::adjust_clip_mask(
+            &mut mask,
+            Rectangle {
+                x: f32::NAN,
+                y: 0.0,
+                width: 0.0,
+                height: 0.0,
+            },
+        );
     }
 }

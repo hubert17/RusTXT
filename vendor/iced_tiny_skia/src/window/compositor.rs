@@ -204,7 +204,7 @@ pub fn present(
             physical_size.width,
             physical_size.height,
         )
-        .expect("Create pixel map");
+        .ok_or(compositor::SurfaceError::Outdated)?;
 
         renderer.draw(
             &mut pixels,

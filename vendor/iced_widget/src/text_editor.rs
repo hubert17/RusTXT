@@ -878,7 +878,7 @@ where
                         shell.capture_event();
                     }
 
-                    if lines.abs() > 0.0 {
+                    if lines.is_finite() && lines.abs() > 0.0 {
                         let bounds = self.content.0.borrow().editor.bounds();
 
                         if bounds.height >= i32::MAX as f32 {
@@ -888,9 +888,12 @@ where
                         let lines = lines + state.partial_scroll;
                         state.partial_scroll = lines.fract();
 
-                        shell.publish(on_edit(Action::Scroll {
-                            lines: lines as i32,
-                        }));
+                        let step = lines as i32;
+                        if step != 0 {
+                            shell.publish(on_edit(Action::Scroll {
+                                lines: step,
+                            }));
+                        }
                         shell.capture_event();
                     }
                 }

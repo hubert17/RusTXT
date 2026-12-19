@@ -264,10 +264,15 @@ impl App {
             });
         // Keep TextEditor inside a stable Stack + Column slot so focus state is never reset
         // across layout frames or when overlays / the horizontal scrollbar toggle.
-        let mut layers = widget::stack![editor].width(Fill).height(Fill);
-        if has_more_below(metrics) {
-            layers = layers.push(bottom_fade(colors, |c| c.background));
-        }
+        let fade_slot: Element<'_, Message> = if has_more_below(metrics) {
+            bottom_fade(colors, |c| c.background)
+        } else {
+            container(space::horizontal().width(0).height(0))
+                .width(0)
+                .height(0)
+                .into()
+        };
+        let mut layers = widget::stack![editor, fade_slot].width(Fill).height(Fill);
         if self.find_open {
             let at_bottom = self.find_bar_should_dock_bottom();
             let find_layer = container(widget::opaque(self.find_bar(at_bottom)))

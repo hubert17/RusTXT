@@ -40,6 +40,16 @@ impl Pipeline {
         transform: Transform,
         clip_mask: Option<&tiny_skia::Mask>,
     ) {
+        if !bounds.x.is_finite()
+            || !bounds.y.is_finite()
+            || !bounds.width.is_finite()
+            || !bounds.height.is_finite()
+            || !transform.sx.is_finite()
+            || !transform.sy.is_finite()
+        {
+            return;
+        }
+
         if let Some(image) = self.cache.borrow_mut().draw(
             handle,
             color,
@@ -48,9 +58,10 @@ impl Pipeline {
                 (bounds.height * transform.sy) as u32,
             ),
         ) {
-            pixels.draw_pixmap(
-                (bounds.x * transform.sx) as i32,
-                (bounds.y * transform.sy) as i32,
+            crate::engine::draw_pixmap_safe(
+                pixels,
+                (bounds.x * transform.sx) as i64,
+                (bounds.y * transform.sy) as i64,
                 image,
                 &tiny_skia::PixmapPaint {
                     opacity,

@@ -50,10 +50,15 @@ impl Editor {
             let mut fonts = text::font_system().write().expect("Write font system");
             internal.editor.shape_as_needed(fonts.raw(), false);
             let buffer = buffer_mut_from_editor(&mut internal.editor);
-            let horizontal = if buffer.wrap() != cosmic_text::Wrap::None {
+            let horizontal = if buffer.wrap() != cosmic_text::Wrap::None || !horizontal.is_finite() {
                 0.0
             } else {
                 horizontal
+            };
+            let vertical = if vertical.is_finite() {
+                vertical
+            } else {
+                0.0
             };
             buffer.set_scroll(cosmic_text::Scroll { line: line.min(buffer.lines.len().saturating_sub(1)), vertical, horizontal });
             buffer.shape_until_scroll(fonts.raw(), false);
@@ -96,6 +101,9 @@ impl Editor {
 
     /// Scrolls vertically to a normalized `0.0..=1.0` position across total visual lines.
     pub fn scroll_to_vertical_fraction(&mut self, fraction: f32) {
+        if !fraction.is_finite() {
+            return;
+        }
         let fraction = fraction.clamp(0.0, 1.0);
         self.with_internal_mut(|internal| {
             let mut fonts = text::font_system().write().expect("Write font system");
@@ -150,12 +158,18 @@ impl Editor {
 
     /// Scrolls horizontally to a normalized `0.0..=1.0` position when wrapping is disabled.
     pub fn scroll_to_horizontal_fraction(&mut self, fraction: f32) {
+        if !fraction.is_finite() {
+            return;
+        }
         let fraction = fraction.clamp(0.0, 1.0);
         self.set_horizontal_scroll(|_, max_scroll_x| fraction * max_scroll_x);
     }
 
     /// Scrolls horizontally by `delta_px` when wrapping is disabled.
     pub fn scroll_horizontal_by(&mut self, delta_px: f32) {
+        if !delta_px.is_finite() {
+            return;
+        }
         self.set_horizontal_scroll(|current, max_scroll_x| {
             (current + delta_px).clamp(0.0, max_scroll_x)
         });
@@ -593,24 +607,35 @@ impl editor::Editor for Editor {
 
     fn move_to(&mut self, cursor: Cursor) {
         self.with_internal_mut(|internal| {
+            let buffer = buffer_from_editor(&internal.editor);
+            if buffer.lines.is_empty() {
+                internal.editor.set_selection(cosmic_text::Selection::None);
+                return;
+            }
+            let clamp_pos = |pos: Position| {
+                let line_i = pos.line.min(buffer.lines.len() - 1);
+                let text = buffer.lines[line_i].text();
+                let mut col = pos.column.min(text.len());
+                while !text.is_char_boundary(col) {
+                    col -= 1;
+                }
+                cosmic_text::Cursor {
+                    line: line_i,
+                    index: col,
+                    affinity: cosmic_text::Affinity::Before,
+                }
+            };
+            let target = clamp_pos(cursor.position);
+            let selection = cursor.selection.map(clamp_pos);
+
             // TODO: Expose `Affinity`
-            internal.editor.set_cursor(cosmic_text::Cursor {
-                line: cursor.position.line,
-                index: cursor.position.column,
-                affinity: cosmic_text::Affinity::Before,
-            });
+            internal.editor.set_cursor(target);
 
             internal.editor.set_selection(cosmic_text::Selection::None);
-            if let Some(selection) = cursor.selection {
+            if let Some(selection) = selection {
                 internal
                     .editor
-                    .set_selection(cosmic_text::Selection::Normal(
-                        cosmic_text::Cursor {
-                            line: selection.line,
-                            index: selection.column,
-                            affinity: cosmic_text::Affinity::Before,
-                        },
-                    ));
+                    .set_selection(cosmic_text::Selection::Normal(selection));
             }
             if internal.bounds.width > 0.0 && internal.bounds.height > 0.0 {
                 let mut font_system =
@@ -706,8 +731,8 @@ impl editor::Editor for Editor {
 
                 buffer.set_size(
                     font_system.raw(),
-                    Some(new_bounds.width),
-                    Some(new_bounds.height),
+                    new_bounds.width.is_finite().then_some(new_bounds.width),
+                    new_bounds.height.is_finite().then_some(new_bounds.height),
                 );
 
                 internal.bounds = new_bounds;

@@ -57,6 +57,22 @@ impl Pipeline {
         let width_scale = bounds.width / image.width() as f32;
         let height_scale = bounds.height / image.height() as f32;
 
+        if !bounds.x.is_finite()
+            || !bounds.y.is_finite()
+            || !width_scale.is_finite()
+            || !height_scale.is_finite()
+            || width_scale == 0.0
+            || height_scale == 0.0
+        {
+            return;
+        }
+
+        let x = bounds.x / width_scale;
+        let y = bounds.y / height_scale;
+        if !x.is_finite() || !y.is_finite() {
+            return;
+        }
+
         let transform = transform.pre_scale(width_scale, height_scale);
 
         let quality = match filter_method {
@@ -64,9 +80,10 @@ impl Pipeline {
             raster::FilterMethod::Nearest => tiny_skia::FilterQuality::Nearest,
         };
 
-        pixels.draw_pixmap(
-            (bounds.x / width_scale) as i32,
-            (bounds.y / height_scale) as i32,
+        crate::engine::draw_pixmap_safe(
+            pixels,
+            x as i64,
+            y as i64,
             image,
             &tiny_skia::PixmapPaint {
                 quality,

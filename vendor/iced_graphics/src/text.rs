@@ -245,7 +245,7 @@ pub fn align(
 
             needs_relayout = true;
         } else if let Some(line) = buffer.lines.first_mut() {
-            needs_relayout = line.set_align(None);
+            needs_relayout |= line.set_align(None);
         }
     }
 
@@ -255,8 +255,8 @@ pub fn align(
 
         buffer.set_size(
             font_system,
-            Some(min_bounds.width),
-            Some(min_bounds.height),
+            min_bounds.width.is_finite().then_some(min_bounds.width),
+            min_bounds.height.is_finite().then_some(min_bounds.height),
         );
     }
 

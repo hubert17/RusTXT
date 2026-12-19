@@ -1537,4 +1537,63 @@ mod regression_tests {
         }
         assert!(prev_scroll > 50.0);
     }
+
+    #[test]
+    fn non_finite_scroll_and_out_of_bounds_move_to_never_panic() {
+        use iced_core::text::{
+            editor::{Cursor, Editor as _, Position},
+            highlighter::PlainText,
+            LineHeight, Wrapping,
+        };
+
+        let text = "hello café\nمرحبا\nline 3\n".repeat(10);
+        let mut editor = iced_graphics::text::Editor::with_text(&text);
+        let mut hl = PlainText;
+        editor.update(
+            iced_core::Size::new(300.0, 200.0),
+            iced_core::Font::MONOSPACE,
+            iced_core::Pixels(14.0),
+            LineHeight::default(),
+            Wrapping::None,
+            &mut hl,
+        );
+
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            editor.scroll_to_vertical_fraction(bad);
+            editor.scroll_to_horizontal_fraction(bad);
+            editor.scroll_horizontal_by(bad);
+            editor.set_scroll_position(999_999, bad, bad);
+            let (line, vertical, horizontal) = editor.scroll_position();
+            assert!(vertical.is_finite());
+            assert!(horizontal.is_finite());
+            assert!(line < editor.line_count());
+        }
+
+        // Out-of-bounds line/column and mid-multibyte UTF-8 offsets
+        editor.move_to(Cursor {
+            position: Position {
+                line: 999_999,
+                column: 999_999,
+            },
+            selection: Some(Position {
+                line: 0,
+                column: 10,
+            }), // inside 'é' (bytes 9..11)
+        });
+        let cursor = editor.cursor();
+        assert!(cursor.position.line < editor.line_count());
+        if let Some(sel) = cursor.selection {
+            let line = editor.line(sel.line).unwrap();
+            assert!(line.text.is_char_boundary(sel.column));
+        }
+
+        // Also inside Arabic multibyte char on line 1 (byte 1 is mid-UTF-8)
+        editor.move_to(Cursor {
+            position: Position { line: 1, column: 1 },
+            selection: Some(Position { line: 1, column: 3 }),
+        });
+        let cursor = editor.cursor();
+        let line = editor.line(cursor.position.line).unwrap();
+        assert!(line.text.is_char_boundary(cursor.position.column));
+    }
 }

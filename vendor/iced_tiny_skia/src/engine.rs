@@ -36,6 +36,16 @@ impl Engine {
         clip_mask: &mut tiny_skia::Mask,
         clip_bounds: Rectangle,
     ) {
+        if !quad.bounds.x.is_finite()
+            || !quad.bounds.y.is_finite()
+            || !quad.bounds.width.is_finite()
+            || !quad.bounds.height.is_finite()
+            || quad.bounds.width < 0.0
+            || quad.bounds.height < 0.0
+        {
+            return;
+        }
+
         let physical_bounds = quad.bounds * transformation;
 
         let shadow = quad.shadow;
@@ -78,7 +88,10 @@ impl Engine {
                 .min(quad.bounds.height / 2.0);
         }
 
-        let path = rounded_rectangle(quad.bounds, fill_border_radius);
+        let Some(path) = rounded_rectangle(quad.bounds, fill_border_radius)
+        else {
+            return;
+        };
 
         if let Some(shadow_bounds) = (shadow.color.a > 0.0)
             .then(|| shadow_bounds.intersection(&clip_bounds))
@@ -101,67 +114,75 @@ impl Engine {
                 .collect::<Vec<_>>();
             let x = shadow_bounds.x.floor() as u32;
             let y = shadow_bounds.y.floor() as u32;
-            let width =
-                (shadow_bounds.x + shadow_bounds.width).ceil() as u32 - x;
-            let height =
-                (shadow_bounds.y + shadow_bounds.height).ceil() as u32 - y;
+            let width = ((shadow_bounds.x + shadow_bounds.width).ceil() as u32)
+                .saturating_sub(x);
+            let height = ((shadow_bounds.y + shadow_bounds.height).ceil()
+                as u32)
+                .saturating_sub(y);
             let half_width = physical_bounds.width / 2.0;
             let half_height = physical_bounds.height / 2.0;
 
-            let colors = (y..y + height)
-                .flat_map(|y| (x..x + width).map(move |x| (x as f32, y as f32)))
-                .filter_map(|(x, y)| {
-                    tiny_skia::Size::from_wh(half_width, half_height).map(
-                        |size| {
-                            let shadow_distance = rounded_box_sdf(
-                                Vector::new(
-                                    x - physical_bounds.position().x
-                                        - (shadow.offset.x
-                                            * transformation.scale_factor())
-                                        - half_width,
-                                    y - physical_bounds.position().y
-                                        - (shadow.offset.y
-                                            * transformation.scale_factor())
-                                        - half_height,
-                                ),
-                                size,
-                                &radii,
-                            )
-                            .max(0.0);
-                            let shadow_alpha = 1.0
-                                - smoothstep(
-                                    -shadow.blur_radius
-                                        * transformation.scale_factor(),
-                                    shadow.blur_radius
-                                        * transformation.scale_factor(),
-                                    shadow_distance,
-                                );
+            if width > 0 && height > 0 {
+                let colors = (y..y + height)
+                    .flat_map(|y| {
+                        (x..x + width).map(move |x| (x as f32, y as f32))
+                    })
+                    .filter_map(|(x, y)| {
+                        tiny_skia::Size::from_wh(half_width, half_height).map(
+                            |size| {
+                                let shadow_distance = rounded_box_sdf(
+                                    Vector::new(
+                                        x - physical_bounds.position().x
+                                            - (shadow.offset.x
+                                                * transformation
+                                                    .scale_factor())
+                                            - half_width,
+                                        y - physical_bounds.position().y
+                                            - (shadow.offset.y
+                                                * transformation
+                                                    .scale_factor())
+                                            - half_height,
+                                    ),
+                                    size,
+                                    &radii,
+                                )
+                                .max(0.0);
+                                let shadow_alpha = 1.0
+                                    - smoothstep(
+                                        -shadow.blur_radius
+                                            * transformation.scale_factor(),
+                                        shadow.blur_radius
+                                            * transformation.scale_factor(),
+                                        shadow_distance,
+                                    );
 
-                            let mut color = into_color(shadow.color);
-                            color.apply_opacity(shadow_alpha);
+                                let mut color = into_color(shadow.color);
+                                color.apply_opacity(shadow_alpha);
 
-                            color.to_color_u8().premultiply()
-                        },
-                    )
-                })
-                .collect();
+                                color.to_color_u8().premultiply()
+                            },
+                        )
+                    })
+                    .collect();
 
-            if let Some(pixmap) = tiny_skia::IntSize::from_wh(width, height)
-                .and_then(|size| {
-                    tiny_skia::Pixmap::from_vec(
-                        bytemuck::cast_vec(colors),
-                        size,
-                    )
-                })
-            {
-                pixels.draw_pixmap(
-                    x as i32,
-                    y as i32,
-                    pixmap.as_ref(),
-                    &tiny_skia::PixmapPaint::default(),
-                    tiny_skia::Transform::default(),
-                    shadow_clip_mask,
-                );
+                if let Some(pixmap) = tiny_skia::IntSize::from_wh(width, height)
+                    .and_then(|size| {
+                        tiny_skia::Pixmap::from_vec(
+                            bytemuck::cast_vec(colors),
+                            size,
+                        )
+                    })
+                {
+                    draw_pixmap_safe(
+                        pixels,
+                        i64::from(x),
+                        i64::from(y),
+                        pixmap.as_ref(),
+                        &tiny_skia::PixmapPaint::default(),
+                        tiny_skia::Transform::default(),
+                        shadow_clip_mask,
+                    );
+                }
             }
         }
 
@@ -176,6 +197,14 @@ impl Engine {
                         let (start, end) =
                             linear.angle.to_distance(&quad.bounds);
 
+                        let fallback_color = linear
+                            .stops
+                            .into_iter()
+                            .flatten()
+                            .last()
+                            .map(|stop| into_color(stop.color))
+                            .unwrap_or(tiny_skia::Color::TRANSPARENT);
+
                         let stops: Vec<tiny_skia::GradientStop> = linear
                             .stops
                             .into_iter()
@@ -183,13 +212,7 @@ impl Engine {
                             .map(|stop| {
                                 tiny_skia::GradientStop::new(
                                     stop.offset,
-                                    tiny_skia::Color::from_rgba(
-                                        stop.color.b,
-                                        stop.color.g,
-                                        stop.color.r,
-                                        stop.color.a,
-                                    )
-                                    .expect("Create color"),
+                                    into_color(stop.color),
                                 )
                             })
                             .collect();
@@ -211,7 +234,9 @@ impl Engine {
                             tiny_skia::SpreadMode::Pad,
                             tiny_skia::Transform::identity(),
                         )
-                        .expect("Create linear gradient")
+                        .unwrap_or(
+                            tiny_skia::Shader::SolidColor(fallback_color),
+                        )
                     }
                 },
                 anti_alias: true,
@@ -251,8 +276,11 @@ impl Engine {
 
             // Stroking a path works well in this case
             if is_simple_border {
-                let border_path =
-                    rounded_rectangle(border_bounds, border_radius);
+                let Some(border_path) =
+                    rounded_rectangle(border_bounds, border_radius)
+                else {
+                    return;
+                };
 
                 pixels.stroke_path(
                     &border_path,
@@ -273,17 +301,18 @@ impl Engine {
             } else {
                 // Draw corners that have too small border radii as having no border radius,
                 // but mask them with the rounded rectangle with the correct border radius.
-                let mut temp_pixmap = tiny_skia::Pixmap::new(
-                    quad.bounds.width as u32,
-                    quad.bounds.height as u32,
-                )
-                .unwrap();
-
-                let mut quad_mask = tiny_skia::Mask::new(
-                    quad.bounds.width as u32,
-                    quad.bounds.height as u32,
-                )
-                .unwrap();
+                let (Some(mut temp_pixmap), Some(mut quad_mask)) = (
+                    tiny_skia::Pixmap::new(
+                        quad.bounds.width as u32,
+                        quad.bounds.height as u32,
+                    ),
+                    tiny_skia::Mask::new(
+                        quad.bounds.width as u32,
+                        quad.bounds.height as u32,
+                    ),
+                ) else {
+                    return;
+                };
 
                 let zero_bounds = Rectangle {
                     x: 0.0,
@@ -291,7 +320,11 @@ impl Engine {
                     width: quad.bounds.width,
                     height: quad.bounds.height,
                 };
-                let path = rounded_rectangle(zero_bounds, fill_border_radius);
+                let Some(path) =
+                    rounded_rectangle(zero_bounds, fill_border_radius)
+                else {
+                    return;
+                };
 
                 quad_mask.fill_path(
                     &path,
@@ -306,8 +339,11 @@ impl Engine {
                     height: quad.bounds.height - border_width,
                 };
 
-                let border_radius_path =
-                    rounded_rectangle(path_bounds, border_radius);
+                let Some(border_radius_path) =
+                    rounded_rectangle(path_bounds, border_radius)
+                else {
+                    return;
+                };
 
                 temp_pixmap.stroke_path(
                     &border_radius_path,
@@ -326,9 +362,10 @@ impl Engine {
                     Some(&quad_mask),
                 );
 
-                pixels.draw_pixmap(
-                    quad.bounds.x as i32,
-                    quad.bounds.y as i32,
+                draw_pixmap_safe(
+                    pixels,
+                    quad.bounds.x as i64,
+                    quad.bounds.y as i64,
                     temp_pixmap.as_ref(),
                     &tiny_skia::PixmapPaint::default(),
                     transform,
@@ -660,9 +697,58 @@ impl Engine {
     }
 }
 
+fn sanitize_channel(v: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+pub(crate) fn draw_pixmap_safe(
+    pixels: &mut tiny_skia::PixmapMut<'_>,
+    x: i64,
+    y: i64,
+    pixmap: tiny_skia::PixmapRef<'_>,
+    paint: &tiny_skia::PixmapPaint,
+    transform: tiny_skia::Transform,
+    clip_mask: Option<&tiny_skia::Mask>,
+) {
+    let (Ok(w), Ok(h)) = (
+        i32::try_from(pixmap.width()),
+        i32::try_from(pixmap.height()),
+    ) else {
+        return;
+    };
+
+    if transform.is_identity()
+        && (x >= i64::from(pixels.width())
+            || y >= i64::from(pixels.height())
+            || x + i64::from(w) <= 0
+            || y + i64::from(h) <= 0)
+    {
+        return;
+    }
+
+    let (Ok(x), Ok(y)) = (i32::try_from(x), i32::try_from(y)) else {
+        return;
+    };
+
+    if x.checked_add(w).is_none() || y.checked_add(h).is_none() {
+        return;
+    }
+
+    pixels.draw_pixmap(x, y, pixmap, paint, transform, clip_mask);
+}
+
 pub fn into_color(color: Color) -> tiny_skia::Color {
-    tiny_skia::Color::from_rgba(color.b, color.g, color.r, color.a)
-        .expect("Convert color from iced to tiny_skia")
+    tiny_skia::Color::from_rgba(
+        sanitize_channel(color.b),
+        sanitize_channel(color.g),
+        sanitize_channel(color.r),
+        sanitize_channel(color.a),
+    )
+    .expect("Convert color from iced to tiny_skia")
 }
 
 fn into_transform(transformation: Transformation) -> tiny_skia::Transform {
@@ -681,7 +767,7 @@ fn into_transform(transformation: Transformation) -> tiny_skia::Transform {
 fn rounded_rectangle(
     bounds: Rectangle,
     border_radius: [f32; 4],
-) -> tiny_skia::Path {
+) -> Option<tiny_skia::Path> {
     let [top_left, top_right, bottom_right, bottom_left] = border_radius;
 
     if top_left == 0.0
@@ -689,15 +775,14 @@ fn rounded_rectangle(
         && bottom_right == 0.0
         && bottom_left == 0.0
     {
-        return tiny_skia::PathBuilder::from_rect(
+        return Some(tiny_skia::PathBuilder::from_rect(
             tiny_skia::Rect::from_xywh(
                 bounds.x,
                 bounds.y,
                 bounds.width,
                 bounds.height,
-            )
-            .expect("Build quad rectangle"),
-        );
+            )?,
+        ));
     }
 
     if top_left == top_right
@@ -710,8 +795,7 @@ fn rounded_rectangle(
             bounds.x + bounds.width / 2.0,
             bounds.y + bounds.height / 2.0,
             top_left,
-        )
-        .expect("Build circle path");
+        );
     }
 
     let mut builder = tiny_skia::PathBuilder::new();
@@ -777,7 +861,7 @@ fn rounded_rectangle(
         );
     }
 
-    builder.finish().expect("Build rounded rectangle path")
+    builder.finish()
 }
 
 fn maybe_line_to(path: &mut tiny_skia::PathBuilder, x: f32, y: f32) {
@@ -849,19 +933,20 @@ fn rounded_box_sdf(
 pub fn adjust_clip_mask(clip_mask: &mut tiny_skia::Mask, bounds: Rectangle) {
     clip_mask.clear();
 
-    let path = {
-        let mut builder = tiny_skia::PathBuilder::new();
-        builder.push_rect(
-            tiny_skia::Rect::from_xywh(
-                bounds.x,
-                bounds.y,
-                bounds.width,
-                bounds.height,
-            )
-            .unwrap(),
-        );
+    let Some(rect) = tiny_skia::Rect::from_xywh(
+        bounds.x,
+        bounds.y,
+        bounds.width,
+        bounds.height,
+    ) else {
+        return;
+    };
 
-        builder.finish().unwrap()
+    let mut builder = tiny_skia::PathBuilder::new();
+    builder.push_rect(rect);
+
+    let Some(path) = builder.finish() else {
+        return;
     };
 
     clip_mask.fill_path(

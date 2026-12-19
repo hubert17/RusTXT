@@ -78,8 +78,8 @@ impl core::text::Paragraph for Paragraph {
 
         buffer.set_size(
             font_system.raw(),
-            Some(text.bounds.width),
-            Some(text.bounds.height),
+            text.bounds.width.is_finite().then_some(text.bounds.width),
+            text.bounds.height.is_finite().then_some(text.bounds.height),
         );
 
         buffer.set_wrap(font_system.raw(), text::to_wrap(text.wrapping));
@@ -124,8 +124,8 @@ impl core::text::Paragraph for Paragraph {
 
         buffer.set_size(
             font_system.raw(),
-            Some(text.bounds.width),
-            Some(text.bounds.height),
+            text.bounds.width.is_finite().then_some(text.bounds.width),
+            text.bounds.height.is_finite().then_some(text.bounds.height),
         );
 
         buffer.set_wrap(font_system.raw(), text::to_wrap(text.wrapping));
@@ -187,8 +187,8 @@ impl core::text::Paragraph for Paragraph {
 
         paragraph.buffer.set_size(
             font_system.raw(),
-            Some(new_bounds.width),
-            Some(new_bounds.height),
+            new_bounds.width.is_finite().then_some(new_bounds.width),
+            new_bounds.height.is_finite().then_some(new_bounds.height),
         );
 
         let min_bounds = text::align(
